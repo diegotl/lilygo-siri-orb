@@ -4,7 +4,7 @@ An animated orb inspired by the iOS 27 Siri AI animations, running on the
 round, glass-domed LilyGO T-Display-S3-AMOLED 1.75" ("Arc").
 
 <p align="center">
-  <img src="preview/preview.webp" alt="Preview">
+  <img src="preview/siri-27/preview.webp" alt="Preview">
 </p>
 
 A dark glass orb with a milky lower half, crossed by light waves that carry
@@ -16,13 +16,20 @@ Everything runs locally on the board's ESP32-S3: every frame is computed in
 real time on the device, with no network connection, no prerecorded video
 and no companion app.
 
+The repo also includes a second animation, [Siri 26](#siri-26): the classic
+Siri orb of iOS 14 to 26.
+
 ## On the device
 
-https://github.com/user-attachments/assets/74f8e05b-a49b-4e0d-9768-e1a2a87c731c
+<p align="center">
+  <a href="preview/siri-27/device.mp4">
+    <img src="preview/siri-27/device.webp" alt="Siri 27 running on the board" width="480">
+  </a>
+</p>
 
 ## One cycle, frame by frame
 
-![Frames across one cycle](preview/contact-sheet.png)
+![Frames across one cycle](preview/siri-27/contact-sheet.png)
 
 ## Hardware
 
@@ -40,7 +47,8 @@ extension), connect the board over USB and run:
 ```bash
 git clone https://github.com/<you>/lilygo-siri-orb.git
 cd lilygo-siri-orb
-pio run -t upload
+pio run -t upload                # Siri 27 (the default)
+pio run -e siri-26 -t upload     # or Siri 26
 ```
 
 PlatformIO detects the serial port. If you have several devices connected,
@@ -97,22 +105,58 @@ The animation durations and the main look are constants at the top of
 The dots section further down (`kDots*`, `kDot*`) controls their ring size,
 spin, pulse, scatter timing and glow.
 
+## Siri 26
+
+<p align="center">
+  <img src="preview/siri-26/preview.webp" alt="Siri 26 preview">
+</p>
+
+The classic Siri orb (iOS 14 to 26): translucent lobes of colour and two
+thin curved blades of light spin and turn over around a bright white core,
+inside a dark glass sphere. Where the lobes overlap, their light turns
+whiter instead of mixing into a new colour. The motion is picked from the
+random seed at boot and never repeats. It runs continuously at about 30 fps.
+
+To flash it instead of Siri 27:
+
+```bash
+pio run -e siri-26 -t upload
+```
+
+```text
+T-Display-S3-AMOLED 1.75 Arc - Siri 26
+Display: 466 x 466, Siri 26, seed=..., rgb888, band=streamed
+Siri orb running
+Heartbeat: Siri 26 frames=926 fps=30.8 heap=206132 psram=7083083 cpu=240 MHz
+```
+
+![Siri 26 frames over 10 s](preview/siri-26/contact-sheet.png)
+
+The look is set by constants at the top of
+[`src/siri_26.cpp`](src/siri_26.cpp): the petal table (`kPetalStyles`:
+colour, strength, shape, size, bend), `kMotionSpeed` (overall pace),
+`kOrbScale` and `kDisplayBrightness`.
+
 ## Preview on your computer
 
 `tools/host-preview/` compiles the real launcher and renderer for your
 computer, with a fake display driver, and writes one full cycle as PPM frames:
 
 ```bash
-./tools/host-preview/build.sh            # frames in /tmp/siri-host-27/
-./tools/host-preview/build.sh out/       # or in a directory of your choice
+./tools/host-preview/build.sh                  # Siri 27, frames in /tmp/siri-host-27/
+./tools/host-preview/build.sh out/             # or in a directory of your choice
+SIRI_VERSION=26 ./tools/host-preview/build.sh  # Siri 26, frames in /tmp/siri-host-26/
 ```
 
-It needs a C++17 compiler (set `CXX` to choose one). To regenerate the images
-in [`preview/`](preview/) (needs Python 3 and Pillow):
+It needs a C++17 compiler (set `CXX` to choose one). The seed is fixed so
+runs repeat; set `SIRI_SEED` to try another. To regenerate the images in
+[`preview/siri-27/`](preview/siri-27/) and
+[`preview/siri-26/`](preview/siri-26/) (needs Python 3 and Pillow):
 
 ```bash
 pip install pillow
-python3 tools/host-preview/make_previews.py
+python3 tools/host-preview/make_previews.py      # both
+python3 tools/host-preview/make_previews.py 26   # or one of them
 ```
 
 ## Frame dump
@@ -129,7 +173,8 @@ include/
   siri_scene.h    interface between the launcher and the renderer
 src/
   main.cpp        launcher: buffers, setup, main loop, heartbeat, frame dump
-  siri_27.cpp     the animation (pure pixel rendering, no Arduino calls)
+  siri_27.cpp     the Siri 27 animation (pure pixel rendering, no Arduino calls)
+  siri_26.cpp     the Siri 26 animation (likewise)
   co5300.cpp      CO5300 QSPI driver on top of ESP-IDF's spi_master
 tools/host-preview/
   build.sh, host_main.cpp, ...   desktop preview
@@ -146,25 +191,11 @@ tools/host-preview/
   wave phase is kept wrapped to avoid slowdowns over time.
 - The panel runs in 24-bit colour. In 16-bit colour, the dark greys of the
   glass showed visible dither dots on the AMOLED.
-
-## Notes
-
-- **The dome is glass.** Avoid pressure, sharp tools and solvents; hold the
-  board by its edges.
-- Content near the panel edge is not visible from the front: the dome
-  squeezes everything beyond ~170 px from the centre and hides it beyond
-  ~195 px.
-- The board's power chip (SY6970) can be unstable when powered from USB
-  without a battery; connect one for stable power.
-
-## Credits
-
-Inspired by the Siri AI animations in iOS 27. This project is not affiliated
-with, endorsed by or sponsored by Apple Inc.; Siri is a trademark of Apple
-Inc. No Apple code or assets are used: the animation is drawn from scratch.
-
-[WillSuo-Github/Siri27SiriAnimation](https://github.com/WillSuo-Github/Siri27SiriAnimation)
-served as a loose reference for the fluid dots (no code was used).
+- Siri 26 redraws the whole orb every frame. It renders it in strips of 24
+  rows and sends each strip to the panel in the background (DMA) while the
+  next one renders, both cores again splitting each strip. Its light is
+  computed on a half-resolution grid (the soft lobes on every fourth row)
+  and interpolated; the glass comes from the static background.
 
 ## License
 

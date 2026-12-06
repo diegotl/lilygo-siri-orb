@@ -4,7 +4,7 @@
 // headers and a fake display driver (co5300_host.h), runs one full cycle of
 // the animation, and writes half-resolution PPM frames at 15 fps
 // (frame_*.ppm) and a few full-resolution ones (full_<ms>.ppm) to the
-// directory given as the first argument (default /tmp/siri-host-27/).
+// directory given as the first argument (default /tmp/siri-host-<version>/).
 
 #include <cstdio>
 #include <cstdlib>
@@ -19,15 +19,26 @@ extern void loop();
 
 namespace {
 
-// One full cycle of the animation (10 s waves, 7 s dots, 1 s pause) at
-// 30 loop iterations per second; every second one is saved (15 fps).
+// The run steps 30 loop iterations per second; every second one is saved
+// (15 fps).
 constexpr int kStepsPerSecond = 30;
+#if SIRI_VERSION == 26
+// The orb never stops; 10 s show plenty of its motion.
+constexpr int kSeconds = 10;
+constexpr int kFullFrameMs[] = {1000, 3000, 5000, 8000};
+#else
+// One full cycle: 10 s waves, 7 s dots, 1 s pause. Full-resolution frames:
+// waves opening, waves, dots, dots scatter.
 constexpr int kSeconds = 18;
-constexpr int kSteps = kSeconds * kStepsPerSecond;
-// Full-resolution frames: waves opening, waves, dots, dots scatter.
 constexpr int kFullFrameMs[] = {1000, 5000, 12000, 13000};
+#endif
+constexpr int kSteps = kSeconds * kStepsPerSecond;
 
-std::string outputDir() { return std::string("/tmp/siri-host-27"); }
+#define SIRI_STR2(x) #x
+#define SIRI_STR(x) SIRI_STR2(x)
+std::string outputDir() {
+    return std::string("/tmp/siri-host-") + SIRI_STR(SIRI_VERSION);
+}
 
 void writePpm(const std::string &path, int scale) {
     FILE *file = std::fopen(path.c_str(), "wb");

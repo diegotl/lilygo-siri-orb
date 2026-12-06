@@ -18,4 +18,13 @@ void setBrightness(uint8_t level);
 // controller drops odd windows).
 void push(int16_t x, int16_t y, int16_t w, int16_t h, const void *pixels);
 
+// Like push(), but returns while the transfer runs, so the caller can work
+// meanwhile. The pixels must be in DMA-capable internal RAM and stay
+// untouched until finishPush() or the next call into the driver returns.
+// Rectangles over 32 KB are sent before it returns, as by push().
+void pushAsync(int16_t x, int16_t y, int16_t w, int16_t h, const void *pixels);
+
+// Waits until the last pushAsync() is on the panel.
+void finishPush();
+
 }  // namespace co5300

@@ -56,12 +56,28 @@ int16_t window_h = -1;
 inline void select() { gpio_set_level(static_cast<gpio_num_t>(LCD_CS), 0); }
 inline void deselect() { gpio_set_level(static_cast<gpio_num_t>(LCD_CS), 1); }
 
+// The pixel transfer pushAsync() leaves running, if any.
+spi_transaction_ext_t async_transaction;
+bool async_busy = false;
+
+void waitAsync() {
+    if (async_busy) {
+        spi_transaction_t *done = nullptr;
+        spi_device_get_trans_result(device, &done, portMAX_DELAY);
+        deselect();
+        async_busy = false;
+    }
+}
+
+// Callers wait for a running pushAsync() (waitAsync) before they lower chip
+// select.
 void transmit(spi_transaction_ext_t &t) {
     spi_device_polling_transmit(device, &t.base);
 }
 
 // Register write with up to four parameter bytes.
 void writeRegister(uint8_t reg, const uint8_t *data, size_t len) {
+    waitAsync();
     spi_transaction_ext_t t;
     memset(&t, 0, sizeof(t));
     t.base.flags = len > 0 ? SPI_TRANS_USE_TXDATA : 0;
@@ -102,6 +118,7 @@ void setWindow(int16_t x, int16_t y, int16_t w, int16_t h) {
 
 // Pixel bytes into the current window, starting at its top-left corner.
 void writePixels(const uint8_t *data, uint32_t len) {
+    waitAsync();
     spi_transaction_ext_t t;
     memset(&t, 0, sizeof(t));
     bool first = true;
@@ -208,9 +225,32 @@ bool begin(uint32_t clock_hz) {
 void setBrightness(uint8_t level) { writeRegister8(kBrightness, level); }
 
 void push(int16_t x, int16_t y, int16_t w, int16_t h, const void *pixels) {
+    waitAsync();
     setWindow(x, y, w, h);
     writePixels(static_cast<const uint8_t *>(pixels),
                 static_cast<uint32_t>(w) * h * 3);
 }
+
+void pushAsync(int16_t x, int16_t y, int16_t w, int16_t h, const void *pixels) {
+    waitAsync();
+    setWindow(x, y, w, h);
+    const uint32_t len = static_cast<uint32_t>(w) * h * 3;
+    if (len > kChunkBytes) {
+        writePixels(static_cast<const uint8_t *>(pixels), len);
+        return;
+    }
+    spi_transaction_ext_t &t = async_transaction;
+    memset(&t, 0, sizeof(t));
+    t.base.flags = SPI_TRANS_MODE_QIO;
+    t.base.cmd = kOpPixels;
+    t.base.addr = static_cast<uint32_t>(kMemoryWrite) << 8;
+    t.base.tx_buffer = pixels;
+    t.base.length = len * 8;
+    select();
+    spi_device_queue_trans(device, &t.base, portMAX_DELAY);
+    async_busy = true;
+}
+
+void finishPush() { waitAsync(); }
 
 }  // namespace co5300

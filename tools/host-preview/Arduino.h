@@ -21,7 +21,11 @@ inline void delay(uint32_t) {}
 inline void pinMode(int, int) {}
 inline void digitalWrite(int, int) {}
 
-inline uint32_t esp_random() { return 0x12345678U; }
+// Fixed seed, so previews repeat; SIRI_SEED overrides it.
+inline uint32_t esp_random() {
+    const char *seed = std::getenv("SIRI_SEED");
+    return seed != nullptr ? static_cast<uint32_t>(std::strtoul(seed, nullptr, 0)) : 0x12345678U;
+}
 
 class FakeSerial {
 public:

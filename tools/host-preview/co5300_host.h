@@ -37,4 +37,10 @@ void push(int16_t x, int16_t y, int16_t w, int16_t h, const void *pixels) {
     }
 }
 
+void pushAsync(int16_t x, int16_t y, int16_t w, int16_t h, const void *pixels) {
+    push(x, y, w, h, pixels);
+}
+
+void finishPush() {}
+
 }  // namespace co5300
