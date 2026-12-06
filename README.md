@@ -41,11 +41,34 @@ This is the only board it has been tested on.
 
 ## Quick start
 
+### Flash a prebuilt binary
+
+Download a binary for the **LilyGO T-Display-S3-AMOLED 1.75" Arc V1.0**
+with the **H0175Y003AM** panel from the [v1.0.0 release](https://github.com/diegotl/lilygo-siri-orb/releases/tag/v1.0.0).
+
+- [Siri 27](https://github.com/diegotl/lilygo-siri-orb/releases/download/v1.0.0/lilygo-arc-siri-27.bin)
+- [Siri 26](https://github.com/diegotl/lilygo-siri-orb/releases/download/v1.0.0/lilygo-arc-siri-26.bin)
+- [SHA-256 checksums](https://github.com/diegotl/lilygo-siri-orb/releases/download/v1.0.0/SHA256SUMS)
+
+Connect the Arc over USB and use [esptool 5](https://docs.espressif.com/projects/esptool/en/latest/esp32s3/)
+to write the downloaded binary at `0x0`. Replace `PORT` with your serial
+port and use the filename for the version you downloaded.
+
+```bash
+esptool --chip esp32s3 --port PORT --baud 921600 write-flash 0x0 lilygo-arc-siri-27.bin
+```
+
+The merged image replaces the existing firmware and clears settings stored
+in NVS. A separate flash erase is unnecessary. If esptool cannot connect,
+hold **BOOT** while plugging in the board, then release it and retry.
+
+### Build and flash from source
+
 Install [PlatformIO](https://platformio.org/install) (the CLI or the VS Code
 extension), connect the board over USB and run:
 
 ```bash
-git clone https://github.com/<you>/lilygo-siri-orb.git
+git clone https://github.com/diegotl/lilygo-siri-orb.git
 cd lilygo-siri-orb
 pio run -t upload                # Siri 27 (the default)
 pio run -e siri-26 -t upload     # or Siri 26
