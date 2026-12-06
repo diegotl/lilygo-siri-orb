@@ -2,8 +2,9 @@
 //
 // Compiles the real device launcher and renderer against fake Arduino
 // headers and a fake display driver (co5300_host.h), runs one full cycle of
-// the animation, and writes half-resolution PPM frames at 15 fps
-// (frame_*.ppm) and a few full-resolution ones (full_<ms>.ppm) to the
+// the animation, and writes half-resolution PPM frames (frame_*.ppm) at
+// 30 fps for Siri 26 or 60 fps for Siri 27, plus a few full-resolution
+// frames (full_<ms>.ppm), to the
 // directory given as the first argument (default /tmp/siri-host-<version>/).
 
 #include <cstdio>
@@ -19,14 +20,13 @@ extern void loop();
 
 namespace {
 
-// The run steps 30 loop iterations per second; every second one is saved
-// (15 fps).
-constexpr int kStepsPerSecond = 30;
 #if SIRI_VERSION == 26
+constexpr int kStepsPerSecond = 30;
 // The orb never stops; 10 s show plenty of its motion.
 constexpr int kSeconds = 10;
 constexpr int kFullFrameMs[] = {1000, 3000, 5000, 8000};
 #else
+constexpr int kStepsPerSecond = 60;
 // One full cycle: 10 s waves, 7 s dots, 1 s pause. Full-resolution frames:
 // waves opening, waves, dots, dots scatter.
 constexpr int kSeconds = 18;
@@ -73,21 +73,16 @@ int main(int argc, char **argv) {
     setup();
     writePpm(dir + "/frame_0000.ppm", 2);
 
-    int frame_index = 1;
     for (int step = 1; step <= kSteps; ++step) {
         g_fake_millis = static_cast<uint32_t>(step * 1000 / kStepsPerSecond);
         loop();
 
-        if ((step % 2) == 0) {
-            char path[256];
-            std::snprintf(path, sizeof(path), "%s/frame_%04d.ppm", dir.c_str(),
-                          frame_index++);
-            writePpm(path, 2);
-        }
+        char path[256];
+        std::snprintf(path, sizeof(path), "%s/frame_%04d.ppm", dir.c_str(), step);
+        writePpm(path, 2);
 
         for (const int ms : kFullFrameMs) {
             if (step == ms * kStepsPerSecond / 1000) {
-                char path[256];
                 std::snprintf(path, sizeof(path), "%s/full_%05d.ppm",
                               dir.c_str(), ms);
                 writePpm(path, 1);
@@ -95,6 +90,6 @@ int main(int argc, char **argv) {
         }
     }
 
-    std::printf("wrote %d frames to %s\n", frame_index, dir.c_str());
+    std::printf("wrote %d frames to %s\n", kSteps + 1, dir.c_str());
     return 0;
 }
