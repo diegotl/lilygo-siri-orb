@@ -45,14 +45,18 @@ constexpr float kTau = kPi * 2.0f;
 // ---------------------------------------------------------------------------
 
 // The Arc's domed glass hides everything beyond ~195 px from the centre and
-// squeezes the zone from ~170 px outward (see siri_27.cpp). At 1.0 the glass
-// rim sits at 180 px, just inside the visible edge.
-constexpr float kOrbScale = 1.0f;
+// squeezes the zone from ~170 px outward (see siri_27.cpp). Set the rim at
+// 190 px so the glow has room before the visible edge.
+constexpr float kOrbScale = 190.0f / 180.0f;
 // Panel brightness, 0..255 (hardware dimming of the whole panel, set once
 // by the launcher's startup ramp).
 constexpr int kDisplayBrightness = 255;
 
 constexpr float kOrbRadius = 180.0f * kOrbScale;
+// Leave space between the petal tips and the dome's compressed outer zone.
+constexpr float kPetalRadius = 0.88f * kOrbRadius;
+// Interpolating lobe rows can extend their light two pixels vertically.
+constexpr float kPetalBlendRadius = kPetalRadius + 2.0f;
 constexpr float kOrbCx = W * 0.5f;
 constexpr float kOrbCy = H * 0.5f;
 // Pixel sizes below are for an orb 180 px in radius.
@@ -67,9 +71,9 @@ constexpr float kGlassTop[3] = {1, 2, 3};  // sphere interior
 constexpr float kGlassBottom[3] = {0, 1, 2};
 constexpr float kInnerRing[3] = {1, 3, 5};  // soft light inside the rim
 constexpr float kInnerRingPx = 14.0f * kPx;
-constexpr float kRimTop[3] = {9, 15, 20};  // faint rim line
-constexpr float kRimSide[3] = {6, 11, 15};
-constexpr float kRimBottom[3] = {8, 10, 15};
+constexpr float kRimTop[3] = {4, 5, 6};  // faint rim line
+constexpr float kRimSide[3] = {2, 3, 4};
+constexpr float kRimBottom[3] = {2, 3, 5};
 constexpr float kRimPx = 1.5f * kPx;
 
 // Petals.
@@ -89,25 +93,32 @@ struct PetalStyle {
 };
 constexpr int kPetalCount = 6;
 constexpr PetalStyle kPetalStyles[kPetalCount] = {
-    // Big soft lobes of colour lying across the core, brighter at their edges.
-    {{240, 35, 85}, 0.54f, Shape::Lobe, 0.90f, 0.30f, 0.91f, 0.75f, 28.0f, 7.0f, 0.5f},    // red
-    {{35, 100, 255}, 0.64f, Shape::Lobe, 0.95f, -0.30f, 0.92f, 0.75f, 28.0f, 7.0f, -0.5f},  // blue
-    {{30, 205, 135}, 0.51f, Shape::Lobe, 0.85f, 0.35f, 0.89f, 0.75f, 28.0f, 7.0f, 0.45f},  // green
-    {{40, 200, 230}, 0.43f, Shape::Lobe, 0.80f, -0.35f, 0.85f, 0.75f, 26.0f, 7.0f, -0.45f},// teal
-    // Two thin bright curved blades through the core, out to the glass.
-    {{70, 220, 255}, 0.71f, Shape::Blade, 0.16f, 0.48f, 0.94f, 0.75f, 5.0f, 2.0f, 0.3f},   // cyan
-    {{255, 60, 125}, 0.51f, Shape::Blade, 0.15f, -0.45f, 0.92f, 0.75f, 5.0f, 2.0f, -0.3f}, // pink-red
+    // Broad sheets with directional light and a brighter folded edge.
+    // Red, blue, green, teal.
+    {{252, 42, 68}, 0.71f, Shape::Lobe, 1.04f, 0.30f, 0.95f, 0.67f, 34.0f, 6.0f,
+     0.62f},
+    {{36, 119, 255}, 0.81f, Shape::Lobe, 1.08f, -0.30f, 0.96f, 0.67f, 34.0f, 6.0f,
+     -0.62f},
+    {{34, 226, 146}, 0.66f, Shape::Lobe, 0.99f, 0.35f, 0.93f, 0.67f, 32.0f, 6.0f,
+     0.55f},
+    {{46, 209, 250}, 0.58f, Shape::Lobe, 0.93f, -0.35f, 0.91f, 0.67f, 32.0f, 6.0f,
+     -0.55f},
+    // Two bright curved blades with wide shoulders and tapered tips.
+    // Cyan, pink-red.
+    {{64, 218, 255}, 0.87f, Shape::Blade, 0.25f, 0.52f, 0.96f, 0.77f, 8.0f, 2.5f,
+     0.38f},
+    {{255, 76, 134}, 0.75f, Shape::Blade, 0.23f, -0.49f, 0.94f, 0.77f, 8.0f, 2.5f,
+     -0.38f},
 };
 // Edge-on, a blade narrows to this tilt factor (a bright line) rather than
 // vanishing (see updatePetal).
 constexpr float kMinTilt = 0.035f;
 // Lobes and blades cross the core: how far they reach past it on the
 // far side, as a fraction of their length (0: they start at the core).
-constexpr float kPetalTails[kPetalCount] = {0.25f, 0.2f, 0.3f, 0.15f, 0.85f, 0.85f};
-// Lobes stay broad: edge-on, their tilt factor stays near this, and they
-// turn over more slowly than the blades.
-constexpr float kLobeMinTilt = 0.35f;
-constexpr float kLobeFlipScale = 0.6f;
+constexpr float kPetalTails[kPetalCount] = {0.42f, 0.38f, 0.43f, 0.33f, 0.85f, 0.85f};
+// Lobes fold down to a narrow strip and turn over more slowly than blades.
+constexpr float kLobeMinTilt = 0.15f;
+constexpr float kLobeFlipScale = 0.60f;
 
 // Where lobes overlap, this share of the weaker lobes' light is added as
 // grey rather than in their own colour, so overlaps turn whiter instead of
@@ -131,9 +142,9 @@ constexpr float kCoreBreathSpeed = 1.3f;
 // Refraction: the glass rim, and just outside it, take the colour of the
 // petals that reach toward them.
 constexpr int kRimBins = 64;              // directions around the rim
-constexpr float kRimInPx = 22.0f * kPx;   // tinted zone inside the rim
+constexpr float kRimInPx = 38.0f * kPx;   // tinted zone inside the rim
 constexpr float kRimOutPx = 10.0f * kPx;  // ...and outside it
-constexpr float kRimTintGain = 0.12f;
+constexpr float kRimTintGain = 0.16f;
 
 // Motion: each petal spins on screen, tilts and flips, and breathes in
 // width, length, bend and brightness, all at its own speeds; the speeds are
@@ -207,6 +218,7 @@ struct PetalFrame {
     // Brightness: (inner + edge_gain * rim^2) at full edge.
     float inner;
     float edge_gain;
+    float light_across;  // brightness gradient across the lobe
     // Bounds of b (incl. bend and skew), in widths at the widest point.
     float b_low, b_high;
     // Lobes and some blades also reach back through the core: a runs from
@@ -215,9 +227,10 @@ struct PetalFrame {
     // by tail_scale.
     float a_low;
     float tail_scale;  // 1 / the tail's length, in petal lengths
-    float spin;       // screen angle of the petal's axis
-    float spread;     // its half-width on screen, as an angle at the tip
-    float reach_px;
+    float rim_angle;   // screen angle of the outer part of the petal
+    float rim_spread;  // angular width of its reflection
+    float rim_reach;   // approximate distance of the tip from the core
+    float reach_r2;
     const float *profile;
     const float (*light)[3];
 };
@@ -256,7 +269,6 @@ constexpr float kRadialDiv = 16.0f;
 constexpr int kRadialSize = static_cast<int>(kOuterR2 / kRadialDiv) + 2;
 struct Radial {
     Light core;      // white core light
-    uint8_t petals;  // petal visibility, 0..255 (fades out before the rim)
     uint8_t rim;     // rim tint weight, 0..255
 };
 Radial radial_lut[kRadialSize];
@@ -270,6 +282,11 @@ static_assert(kOrbCx == kOrbCy, "the integer radial index assumes a centred orb"
 // a turn, offset so that angle / 4 is the rim tint position.
 constexpr int kLowRows = kAreaHeight / 2 + 2;
 uint8_t low_angle[kLowRows][kLowW];
+struct SampleSpan {
+    uint16_t begin, end;
+};
+SampleSpan light_spans[kLowRows];
+SampleSpan petal_spans[kLowRows];
 
 // Each core keeps its last two low-resolution and lobe rows (keyed by row
 // index, reset every frame), so rows shared by neighbouring output rows or
@@ -286,7 +303,6 @@ RowCache<kLowW> lobe_cache[2];
 float blade_rows[2][kLowW * 3];
 float lobe_scratch[2][kLowW * 3];
 float lobe_peak[2][kLowW * 3];
-uint8_t petal_vis[2][kLowW];
 Light blend_rows[2][kLowW * 3];
 
 // The core's light this frame, in 256ths.
@@ -398,8 +414,8 @@ void buildPetals() {
             // Blades: narrow at the core, widest a third of the way out, a
             // long sharp tip. Lobes: rounded, wide most of their length.
             const float g = style.shape == Shape::Blade
-                                ? powf(a, 0.7f) * powf(1.0f - a, 1.2f)
-                                : powf(a, 0.35f) * powf(1.0f - a, 0.45f);
+                                ? powf(a, 0.45f) * powf(1.0f - a, 1.05f)
+                                : powf(a, 0.55f) * powf(1.0f - a, 0.48f);
             petal_profile[k][i] = g;
             peak = g > peak ? g : peak;
         }
@@ -422,7 +438,7 @@ void buildPetals() {
             // Blades turn from white to their tint away from the core; lobes
             // keep their colour throughout (the core's glow whitens them).
             const float colour = style.shape == Shape::Blade
-                                     ? smooth((a - 0.05f) / 0.45f)
+                                     ? smooth((a - 0.04f) / 0.34f)
                                      : 1.0f;
             const float body = 0.8f + 0.4f * (1.0f - a);
             for (int c = 0; c < 3; ++c) {
@@ -431,6 +447,17 @@ void buildPetals() {
             }
         }
     }
+}
+
+SampleSpan circleSpan(float dy, float radius_squared) {
+    const float dy2 = dy * dy;
+    if (dy2 >= radius_squared) {
+        return {0, 0};
+    }
+    const float span = sqrtf(radius_squared - dy2);
+    const int end = static_cast<int>((kOrbCx + span) * 0.5f) + 2;
+    return {static_cast<uint16_t>((kOrbCx - span) * 0.5f),
+            static_cast<uint16_t>(end)};
 }
 
 void buildScene(uint8_t *background, uint32_t seed) {
@@ -486,17 +513,14 @@ void buildScene(uint8_t *background, uint32_t seed) {
             heap_caps_malloc(strip_bytes, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL));
     }
 
-    const float petals_end = kOrbRadius - 2.0f * kPx;
-    const float petals_fade = 8.0f * kPx;
     for (int i = 0; i < kRadialSize; ++i) {
         const float r = sqrtf((i + 0.5f) * kRadialDiv);
         Radial &e = radial_lut[i];
         e.core = toLight(kCoreLevel * expf(-(r * r) / (kCorePx * kCorePx))
                          + kCoreGlowLevel * expf(-r / (kCoreGlowPx * 0.45f))
                                * (1.0f - smooth((r - kCoreGlowFadePx) / kCoreGlowFadeWidthPx)));
-        e.petals = static_cast<uint8_t>(255.0f * clamp01((petals_end - r) / petals_fade) + 0.5f);
         const float inside = r - kOrbRadius;
-        float rim = inside < 0.0f ? expf(inside / (kRimInPx * 0.35f))
+        float rim = inside < 0.0f ? expf(inside / (kRimInPx * 0.48f))
                                   : expf(-inside / (kRimOutPx * 0.4f));
         // Taper both ends of the tinted zone to zero.
         rim *= smooth((r - (kOrbRadius - kRimInPx)) / (4.0f * kPx))
@@ -506,6 +530,8 @@ void buildScene(uint8_t *background, uint32_t seed) {
 
     for (int j = 0; j < kLowRows; ++j) {
         const float dy = kAreaTop + 2 * j + 0.5f - kOrbCy;
+        light_spans[j] = circleSpan(dy, kOuterR2);
+        petal_spans[j] = circleSpan(dy, kPetalBlendRadius * kPetalBlendRadius);
         for (int i = 0; i < kLowW; ++i) {
             const float dx = 2.0f * i + 0.5f - kOrbCx;
             const int angle = static_cast<int>(floorf(turns(dy, dx) * 256.0f - 2.0f + 0.5f));
@@ -565,14 +591,34 @@ void updatePetal(int k, float time) {
     const float floor_tilt = lobe ? kLobeMinTilt : kMinTilt;
     const float tilt = sqrtf(turn * turn + floor_tilt * floor_tilt);  // > 0
     const float side = turn / tilt;                                    // -1..1
-    const float reach = kOrbRadius * style.reach
-                        * (0.88f + 0.12f * sinf(m.reach_phase + m.reach_speed * time));
+    float reach = kOrbRadius * style.reach
+                  * (0.88f + 0.12f * sinf(m.reach_phase + m.reach_speed * time));
     const float width =
         style.width * (0.8f + 0.25f * sinf(m.width_phase + m.width_speed * time));
     const float bend = side * style.bend * sinf(m.bend_phase + m.bend_speed * time) * 1.4f;
     const float skew = side * style.skew;
     const float level =
         style.gain * (0.8f + 0.2f * sinf(m.level_phase + m.level_speed * time));
+
+    f.profile = petal_profile[k];
+    f.a_low = -kPetalTails[k];
+    const float start = lobe ? f.a_low : 0.0f;
+    const float da = (1.0f - start) / (kLengthSteps - 1);
+    // Fit the projected outline inside the glass before rasterizing it.
+    // A mirrored blade tail is shorter than its front, so the front bounds both.
+    float outline_r2 = 0.0f;
+    for (int i = 0; i < kLengthSteps; ++i) {
+        const float a = start + i * da;
+        const float half = width * f.profile[i];
+        const float b = (fabsf(bend * a * a + skew * half) + half) * tilt;
+        const float r2 = a * a + b * b;
+        outline_r2 = r2 > outline_r2 ? r2 : outline_r2;
+    }
+    // Width is interpolated linearly. Allow for the quadratic bend between samples.
+    const float outline_radius = sqrtf(outline_r2) + 0.25f * fabsf(bend) * tilt * da * da;
+    if (reach * outline_radius > kPetalRadius) {
+        reach = kPetalRadius / outline_radius;
+    }
 
     // Screen offset -> petal coordinates: rotate by -spin, undo the tilt
     // (which squashes the b axis), normalise by the petal's length.
@@ -616,6 +662,9 @@ void updatePetal(int k, float time) {
     }
     f.inner = f.strength * style.fill;
     f.edge_gain = f.strength * (1.0f - style.fill);
+    // The bright side follows the fold as the sheet turns over.
+    f.light_across =
+        lobe ? 0.52f * side * copysignf(1.0f, style.skew) / width : 0.0f;
     // The shape spans b in [(skew - 1), (skew + 1)] x width x profile, plus
     // the bend (0 at the core, bend at the tip).
     const float skew_low = skew - 1.0f < 0.0f ? skew - 1.0f : 0.0f;
@@ -623,12 +672,13 @@ void updatePetal(int k, float time) {
     f.b_low = (bend < 0.0f ? bend : 0.0f) + skew_low * width;
     f.b_high = (bend > 0.0f ? bend : 0.0f) + skew_high * width;
 
-    f.spin = spin;
-    f.spread = (width + fabsf(bend)) * tilt + 0.08f;
-    f.reach_px = reach * (1.0f + width * (1.0f + fabsf(skew)) + fabsf(bend));
-    f.profile = petal_profile[k];
+    const float tip_bend = bend * tilt;
+    f.rim_angle = spin + atanf(0.75f * tip_bend + 0.55f * skew * width * tilt);
+    f.rim_spread = 0.22f + 0.85f * width * tilt;
+    f.rim_reach = reach * sqrtf(1.0f + tip_bend * tip_bend);
+    const float reach_px = reach * outline_radius;
+    f.reach_r2 = reach_px * reach_px;
     f.light = petal_light[k];
-    f.a_low = -kPetalTails[k];
     if (lobe) {
         // The outline spans [a_low, 1]: position along it per a.
         f.tail_scale = 1.0f / (1.0f - f.a_low);
@@ -644,16 +694,14 @@ void updateRimTint() {
     memset(raw, 0, sizeof(raw));
     for (int k = 0; k < kPetalCount; ++k) {
         const PetalFrame &f = petal_frame[k];
-        const float tip = kPetalStyles[k].reach;
-        const float near = smooth((tip - 0.55f) / 0.4f) * f.strength;
+        const float near = smooth((f.rim_reach / kOrbRadius - 0.59f) / 0.35f) * f.strength;
         const float *light = f.light[kLengthSteps * 3 / 4];
-        const float spread = f.spread < 0.12f ? 0.12f : f.spread;
         for (int j = 0; j < kRimBins; ++j) {
             const float angle = (j + 0.5f) * kTau / kRimBins;
-            float delta = fmodf(angle - f.spin, kTau);
+            float delta = fmodf(angle - f.rim_angle, kTau);
             delta = delta < 0.0f ? delta + kTau : delta;
             delta = delta > kPi ? kTau - delta : delta;
-            const float weight = near * smooth(1.0f - delta / (spread * 1.6f));
+            const float weight = near * smooth(1.0f - delta / (f.rim_spread * 1.6f));
             if (weight > 0.0f) {
                 for (int c = 0; c < 3; ++c) {
                     raw[j][c] += light[c] * weight;
@@ -771,7 +819,8 @@ void addPetal(const PetalFrame &f, float dy, int step, int n0, int n1, float *ac
         const float glow = d * glow_k[at];
         // From the edge's full strength down to the fill further inside.
         const float rim = glow < 1.0f ? 1.0f - glow : 0.0f;
-        const float alpha = (edge < 1.0f ? edge : 1.0f) * (inner + edge_gain * rim * rim);
+        const float fill = kLobe ? inner * (0.78f + off * f.light_across) : inner;
+        const float alpha = (edge < 1.0f ? edge : 1.0f) * (fill + edge_gain * rim * rim);
         // Colour by the distance from the core (white near it).
         const float *l = kLobe ? light[static_cast<int>((a < 0.0f ? -a : a) * (kLengthSteps - 1))]
                                : light[at];
@@ -788,26 +837,9 @@ void addPetal(const PetalFrame &f, float dy, int step, int n0, int n1, float *ac
     }
 }
 
-// Row span [n0, n1) of the orb's outer circle on a grid of the given step,
-// clipped to [lo, hi). Returns false if the row misses the circle.
-bool circleSpan(float dy, int step, int lo, int hi, int &n0, int &n1) {
-    const float dy2 = dy * dy;
-    if (dy2 >= kOuterR2) {
-        return false;
-    }
-    const float span = sqrtf(kOuterR2 - dy2);
-    const float inv_step = 1.0f / step;
-    n0 = static_cast<int>((kOrbCx - span) * inv_step);
-    n1 = static_cast<int>((kOrbCx + span) * inv_step) + 2;
-    n0 = n0 < lo ? lo : n0;
-    n1 = n1 > hi ? hi : n1;
-    return n1 > n0;
-}
-
 // The lobes over samples [n0, n1) of the row at offset dy, on a grid of the
 // given step, into dst (zero where no lobe reaches).
 void computeLobes(int side, float dy, int step, int n0, int n1, Light *dst) {
-    memset(dst + n0 * 3, 0, sizeof(Light) * (n1 - n0) * 3);
     float *scratch = lobe_scratch[side];
     memset(scratch + n0 * 3, 0, sizeof(float) * (n1 - n0) * 3);
     float *peak = lobe_peak[side];
@@ -815,7 +847,7 @@ void computeLobes(int side, float dy, int step, int n0, int n1, Light *dst) {
     int lo = n1, hi = n0;
     for (int k = 0; k < kPetalCount; ++k) {
         const PetalFrame &f = petal_frame[k];
-        if (kPetalStyles[k].shape == Shape::Lobe && dy * dy < f.reach_px * f.reach_px) {
+        if (kPetalStyles[k].shape == Shape::Lobe && dy * dy < f.reach_r2) {
             addPetal<true>(f, dy, step, n0, n1, scratch, peak, lo, hi);
         }
     }
@@ -840,8 +872,10 @@ void computeLobes(int side, float dy, int step, int n0, int n1, Light *dst) {
 void computeLobeRow(int side, int q, int i0, int i1, Light *dst) {
     memset(dst + i0 * 3, 0, sizeof(Light) * (i1 - i0) * 3);
     const float dy = kAreaTop + 4 * q + 0.5f - kOrbCy;
-    int n0, n1;
-    if (circleSpan(dy, 2, i0, i1, n0, n1)) {
+    const SampleSpan span = light_spans[2 * q];
+    const int n0 = span.begin > i0 ? span.begin : i0;
+    const int n1 = span.end < i1 ? span.end : i1;
+    if (n0 < n1) {
         computeLobes(side, dy, 2, n0, n1, dst);
     }
 }
@@ -865,8 +899,10 @@ const Light *cachedRow(RowCache<kWidth> &cache, int index, int keep, Compute com
 void computeLowRow(int side, int j, int i0, int i1, Light *dst) {
     memset(dst + i0 * 3, 0, sizeof(Light) * (i1 - i0) * 3);
     const float dy = kAreaTop + 2 * j + 0.5f - kOrbCy;
-    int n0, n1;
-    if (!circleSpan(dy, 2, i0, i1, n0, n1)) {
+    const SampleSpan span = light_spans[j];
+    const int n0 = span.begin > i0 ? span.begin : i0;
+    const int n1 = span.end < i1 ? span.end : i1;
+    if (n0 >= n1) {
         return;
     }
 
@@ -874,14 +910,11 @@ void computeLowRow(int side, int j, int i0, int i1, Light *dst) {
     const int y2 = 2 * kAreaTop + 4 * j - kCentre2;
     const int yy = y2 * y2;
     const uint8_t *angles = low_angle[j];
-    uint8_t *vis = petal_vis[side];
-    bool any_petals = false;
     for (int i = n0; i < n1; ++i) {
         const int x2 = 4 * i - kCentre2;
         const int index = (x2 * x2 + yy) >> 6;  // d^2 / kRadialDiv
         Light *out = dst + i * 3;
         if (index >= kRadialSize) {
-            vis[i] = 0;
             continue;
         }
         const Radial &e = radial_lut[index];
@@ -900,10 +933,11 @@ void computeLowRow(int side, int j, int i0, int i1, Light *dst) {
         out[0] = satLight(r);
         out[1] = satLight(g);
         out[2] = satLight(b);
-        vis[i] = e.petals;
-        any_petals |= e.petals != 0;
     }
-    if (!any_petals) {
+    const SampleSpan petals = petal_spans[j];
+    const int p0 = petals.begin > n0 ? petals.begin : n0;
+    const int p1 = petals.end < n1 ? petals.end : n1;
+    if (p0 >= p1) {
         return;
     }
 
@@ -919,13 +953,14 @@ void computeLowRow(int side, int j, int i0, int i1, Light *dst) {
             computeLobeRow(side, q + 1, i0, i1, row);
         });
     }
-    for (int i = n0; i < n1; ++i) {
-        const int v = vis[i];
+    // Petals fit inside the glass, where their visibility was 255/256.
+    for (int i = p0; i < p1; ++i) {
         Light *out = dst + i * 3;
         const Light *u = upper + i * 3;
         const Light *l = lower + i * 3;
         for (int c = 0; c < 3; ++c) {
-            out[c] = satLight(out[c] + ((((u[c] + l[c]) >> 1) * v) >> 8));
+            const uint32_t light = (u[c] + l[c]) >> 1;
+            out[c] = satLight(out[c] + ((light * 255) >> 8));
         }
     }
 
@@ -935,16 +970,15 @@ void computeLowRow(int side, int j, int i0, int i1, Light *dst) {
     int lo = n1, hi = n0;
     for (int k = 0; k < kPetalCount; ++k) {
         const PetalFrame &f = petal_frame[k];
-        if (kPetalStyles[k].shape == Shape::Blade && dy * dy < f.reach_px * f.reach_px) {
+        if (kPetalStyles[k].shape == Shape::Blade && dy * dy < f.reach_r2) {
             addPetal<false>(f, dy, 2, n0, n1, acc, nullptr, lo, hi);
         }
     }
     for (int i = lo; i < hi; ++i) {
-        const int v = vis[i];
         Light *out = dst + i * 3;
         const float *a = acc + i * 3;
         for (int c = 0; c < 3; ++c) {
-            out[c] = satLight(out[c] + ((toLight(a[c]) * v) >> 8));
+            out[c] = satLight(out[c] + ((toLight(a[c]) * 255) >> 8));
         }
     }
 }

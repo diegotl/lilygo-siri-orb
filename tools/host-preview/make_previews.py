@@ -3,9 +3,8 @@
 
 For each version (27 and 26, or the ones given as arguments), runs build.sh
 into a temporary directory, then writes to preview/siri-<version>/:
-  preview.webp       the host preview's run at half resolution, 15 fps
-                     (animated WebP: full colour at a tenth of the size of a
-                     GIF)
+  preview.webp       the host preview's run at half resolution (60 fps for
+                     Siri 27, 30 fps for Siri 26) as lossless animated WebP
   contact-sheet.png  12 labelled frames across it
   full-frame.png     one full-resolution frame
 
@@ -24,7 +23,6 @@ from PIL import Image, ImageDraw
 SCRIPT_DIR = pathlib.Path(__file__).resolve().parent
 PREVIEW_DIR = SCRIPT_DIR.parent.parent / "preview"
 
-FPS = 15  # frames saved per second by host_main.cpp
 SHEET_COLUMNS = 4
 LABEL_HEIGHT = 22
 
@@ -33,12 +31,14 @@ LABEL_HEIGHT = 22
 VERSIONS = {
     # One cycle: waves, dots, pause.
     "27": {
+        "fps": 60,
         "full_frame": "full_05000.ppm",
         "sheet_times": [0.3, 0.8, 2.0, 4.0, 6.0, 8.0, 10.2, 11.0, 12.5, 13.0,
                         15.0, 17.5],
     },
     # The orb never stops; 10 s of its motion.
     "26": {
+        "fps": 30,
         "full_frame": "full_05000.ppm",
         "sheet_times": [0.5, 1.3, 2.1, 2.9, 3.7, 4.5, 5.3, 6.1, 6.9, 7.7,
                         8.5, 9.3],
@@ -48,6 +48,7 @@ VERSIONS = {
 
 def make(version):
     config = VERSIONS[version]
+    fps = config["fps"]
     with tempfile.TemporaryDirectory() as tmp:
         subprocess.run([str(SCRIPT_DIR / "build.sh"), tmp], check=True,
                        env={**os.environ, "SIRI_VERSION": version},
@@ -62,9 +63,13 @@ def make(version):
     out_dir = PREVIEW_DIR / f"siri-{version}"
     out_dir.mkdir(parents=True, exist_ok=True)
 
+    # The last sample is at the end of the run. Show it as the start of
+    # the next cycle only, and use integer millisecond intervals with no drift.
+    durations = [round((i + 1) * 1000 / fps) - round(i * 1000 / fps)
+                 for i in range(len(frames) - 1)]
     frames[0].save(out_dir / "preview.webp", save_all=True,
-                   append_images=frames[1:], duration=round(1000 / FPS),
-                   loop=0, quality=90, method=6)
+                   append_images=frames[1:-1], duration=durations,
+                   loop=0, lossless=True, quality=90, method=6)
 
     full.save(out_dir / "full-frame.png", optimize=True)
 
@@ -75,11 +80,11 @@ def make(version):
                               rows * (thumb_h + LABEL_HEIGHT)))
     draw = ImageDraw.Draw(sheet)
     for n, seconds in enumerate(sheet_times):
-        index = min(round(seconds * FPS), len(frames) - 1)
+        index = min(round(seconds * fps), len(frames) - 1)
         x = (n % SHEET_COLUMNS) * thumb_w
         y = (n // SHEET_COLUMNS) * (thumb_h + LABEL_HEIGHT)
         sheet.paste(frames[index], (x, y))
-        draw.text((x + 6, y + thumb_h + 4), f"{index / FPS:.1f} s",
+        draw.text((x + 6, y + thumb_h + 4), f"{index / fps:.1f} s",
                   fill=(220, 220, 220))
     sheet.save(out_dir / "contact-sheet.png", optimize=True)
 

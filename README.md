@@ -27,10 +27,6 @@ Siri orb of iOS 14 to 26.
   </a>
 </p>
 
-## One cycle, frame by frame
-
-![Frames across one cycle](preview/siri-27/contact-sheet.png)
-
 ## Hardware
 
 - **LilyGO T-Display-S3-AMOLED 1.75" V1.0** (H0175Y003AM panel, CO5300
@@ -41,11 +37,34 @@ This is the only board it has been tested on.
 
 ## Quick start
 
+### Flash a prebuilt binary
+
+Download a binary for the **LilyGO T-Display-S3-AMOLED 1.75"** from the
+[v1.0.0 release](https://github.com/diegotl/lilygo-siri-orb/releases/tag/v1.0.0).
+
+- [Siri 27](https://github.com/diegotl/lilygo-siri-orb/releases/download/v1.0.0/lilygo-arc-siri-27.bin)
+- [Siri 26](https://github.com/diegotl/lilygo-siri-orb/releases/download/v1.0.0/lilygo-arc-siri-26.bin)
+- [SHA-256 checksums](https://github.com/diegotl/lilygo-siri-orb/releases/download/v1.0.0/SHA256SUMS)
+
+Connect the Arc over USB and use [esptool 5](https://docs.espressif.com/projects/esptool/en/latest/esp32s3/)
+to write the downloaded binary at `0x0`. Replace `PORT` with your serial
+port and use the filename for the version you downloaded.
+
+```bash
+esptool --chip esp32s3 --port PORT --baud 921600 write-flash 0x0 lilygo-arc-siri-27.bin
+```
+
+The merged image replaces the existing firmware and clears settings stored
+in NVS. A separate flash erase is unnecessary. If esptool cannot connect,
+hold **BOOT** while plugging in the board, then release it and retry.
+
+### Build and flash from source
+
 Install [PlatformIO](https://platformio.org/install) (the CLI or the VS Code
 extension), connect the board over USB and run:
 
 ```bash
-git clone https://github.com/<you>/lilygo-siri-orb.git
+git clone https://github.com/diegotl/lilygo-siri-orb.git
 cd lilygo-siri-orb
 pio run -t upload                # Siri 27 (the default)
 pio run -e siri-26 -t upload     # or Siri 26
@@ -111,11 +130,14 @@ spin, pulse, scatter timing and glow.
   <img src="preview/siri-26/preview.webp" alt="Siri 26 preview">
 </p>
 
-The classic Siri orb (iOS 14 to 26): translucent lobes of colour and two
-thin curved blades of light spin and turn over around a bright white core,
-inside a dark glass sphere. Where the lobes overlap, their light turns
-whiter instead of mixing into a new colour. The motion is picked from the
-random seed at boot and never repeats. It runs continuously at about 30 fps.
+The classic Siri orb (iOS 14 to 26) has translucent sheets of colour that
+narrow and brighten along one side as they turn. Two curved blades carry
+colour out from the white core, and the glass reflects the moving petals in
+soft arcs. The 380 px glass sphere fills most of the Arc's visible width.
+The renderer fits each petal's projected outline inside the rim so that
+the tips stay clear of the dome's compressed outer edge. The orb runs
+continuously with motion seeded at boot. The optimized renderer measured
+31.0 fps in its first 30 seconds on the Arc.
 
 To flash it instead of Siri 27:
 
@@ -127,10 +149,8 @@ pio run -e siri-26 -t upload
 T-Display-S3-AMOLED 1.75 Arc - Siri 26
 Display: 466 x 466, Siri 26, seed=..., rgb888, band=streamed
 Siri orb running
-Heartbeat: Siri 26 frames=926 fps=30.8 heap=206132 psram=7083083 cpu=240 MHz
+Heartbeat: Siri 26 frames=932 fps=31.0 heap=199572 psram=7083083 cpu=240 MHz
 ```
-
-![Siri 26 frames over 10 s](preview/siri-26/contact-sheet.png)
 
 The look is set by constants at the top of
 [`src/siri_26.cpp`](src/siri_26.cpp): the petal table (`kPetalStyles`:
@@ -140,7 +160,8 @@ colour, strength, shape, size, bend), `kMotionSpeed` (overall pace),
 ## Preview on your computer
 
 `tools/host-preview/` compiles the real launcher and renderer for your
-computer, with a fake display driver, and writes one full cycle as PPM frames:
+computer, with a fake display driver, and writes PPM frames at 60 fps for
+Siri 27 and 30 fps for Siri 26:
 
 ```bash
 ./tools/host-preview/build.sh                  # Siri 27, frames in /tmp/siri-host-27/
@@ -195,7 +216,9 @@ tools/host-preview/
   rows and sends each strip to the panel in the background (DMA) while the
   next one renders, both cores again splitting each strip. Its light is
   computed on a half-resolution grid (the soft lobes on every fourth row)
-  and interpolated; the glass comes from the static background.
+  and interpolated. The renderer precomputes each row's lit span and limits
+  petal blending to the part of the row the petals can reach. The glass comes
+  from the static background.
 
 ## License
 
