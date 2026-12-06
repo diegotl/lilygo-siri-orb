@@ -1,0 +1,15 @@
+# Style of this project: 4-space indent, opening braces on the same line,
+# 80 columns. Format with: clang-format -i src/*.cpp include/*.h
+BasedOnStyle: Google
+IndentWidth: 4
+ColumnLimit: 80
+AccessModifierOffset: -4
+DerivePointerAlignment: false
+PointerAlignment: Right
+BreakBeforeBinaryOperators: NonAssignment
+AllowShortFunctionsOnASingleLine: All
+IndentCaseLabels: false
+AllowShortIfStatementsOnASingleLine: Never
+AllowShortLoopsOnASingleLine: false
+IncludeBlocks: Preserve
+SortIncludes: false
