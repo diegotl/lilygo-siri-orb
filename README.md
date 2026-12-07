@@ -233,11 +233,14 @@ tools/host-preview/
   glass showed visible dither dots on the AMOLED.
 - Siri 26 redraws the whole orb every frame. It renders it in strips of 24
   rows and sends each strip to the panel in the background (DMA) while the
-  next one renders, both cores again splitting each strip. Its light is
+  next one renders, both cores again splitting each strip; each strip's
+  split moves every frame toward the core that finished first, so neither
+  waits long for the other. Its light is
   computed on a half-resolution grid (the soft lobes on every fourth row)
   and interpolated. The renderer precomputes each row's lit span and limits
   petal blending to the part of the row the petals can reach. The glass comes
-  from the static background.
+  from the static background. The per-pixel render path runs from internal
+  RAM (IRAM) rather than through the flash cache.
 
 ## License
 

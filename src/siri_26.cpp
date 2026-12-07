@@ -26,12 +26,22 @@
 #ifdef __XTENSA__
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
+#include <esp_timer.h>
 #endif
 
 #include <esp_heap_caps.h>
 
 #include "pin_config.h"
 #include "siri_scene.h"
+
+// The per-pixel render path runs from internal RAM: from flash, it shares the
+// 16 KB instruction cache with everything else, and its speed swung with
+// code layout.
+#ifdef __XTENSA__
+#define SIRI26_HOT IRAM_ATTR
+#else
+#define SIRI26_HOT
+#endif
 
 namespace siri26 {
 
@@ -181,6 +191,12 @@ struct Strip {
     int16_t x_split;             // left part: worker core; right: main core
 };
 Strip strips[kStripCount];
+// Column split between the cores, per strip: the orb's centre plus
+// split_offset[n] (even), retuned every frame from how long each side took
+// on that strip, so neither core waits long for the other.
+constexpr int kCentreSplit = static_cast<int>(kOrbCx + 1.0f) & ~1;
+constexpr int kSplitMargin = 32;  // columns each side keeps at least
+int split_offset[kStripCount];
 // Two strip buffers in DMA-capable internal RAM: one is sent while the
 // other renders.
 uint8_t *strip_buffers[2] = {nullptr, nullptr};
@@ -290,10 +306,13 @@ SampleSpan petal_spans[kLowRows];
 
 // Each core keeps its last two low-resolution and lobe rows (keyed by row
 // index, reset every frame), so rows shared by neighbouring output rows or
-// strips are computed once.
+// strips are computed once. Each entry holds samples [lo, hi): when the
+// split moves between strips, a shared row is extended rather than redone
+// (a sample's light does not depend on the range it was computed in).
 template <int kWidth>
 struct RowCache {
     int index[2];
+    int lo[2], hi[2];
     Light rows[2][kWidth * 3];
 };
 RowCache<kLowW> low_cache[2];
@@ -502,8 +521,7 @@ void buildScene(uint8_t *background, uint32_t seed) {
         x1 = x1 > W ? W : x1;
         strip.x_begin = x0;
         strip.x_end = x1;
-        const int split = static_cast<int>(kOrbCx + 1.0f) & ~1;
-        strip.x_split = split < x0 ? x0 : (split > x1 ? x1 : split);
+        strip.x_split = kCentreSplit < x0 ? x0 : (kCentreSplit > x1 ? x1 : kCentreSplit);
         const size_t bytes =
             static_cast<size_t>(strip.row_end - strip.row_begin) * (x1 - x0) * kBpp;
         strip_bytes = bytes > strip_bytes ? bytes : strip_bytes;
@@ -745,7 +763,7 @@ inline void clipHalfPlane(float slope, float offset, float &lo, float &hi) {
 // pinch at the core. They also keep each channel's strongest single lobe
 // in peak. Blades mirror their front behind the core.
 template <bool kLobe>
-void addPetal(const PetalFrame &f, float dy, int step, int n0, int n1, float *acc,
+SIRI26_HOT void addPetal(const PetalFrame &f, float dy, int step, int n0, int n1, float *acc,
               float *peak, int &touched_lo, int &touched_hi) {
     const float ca = f.ay * dy;
     const float cb = f.by * dy;
@@ -770,11 +788,12 @@ void addPetal(const PetalFrame &f, float dy, int step, int n0, int n1, float *ac
     touched_lo = first < touched_lo ? first : touched_lo;
     touched_hi = last > touched_hi ? last : touched_hi;
 
-    const float dx0 = fstep * first + 0.5f - kOrbCx;
-    float a = f.ax * dx0 + ca;
-    float b = f.bx * dx0 + cb;
-    const float da = fstep * f.ax;
-    const float db = fstep * f.bx;
+    // a and b come straight from the sample's offset (exact in float), so
+    // a sample's light does not depend on where the run started (the
+    // strip's edge or the cores' split).
+    float dx = fstep * first + 0.5f - kOrbCx;
+    const float ax = f.ax;
+    const float bx = f.bx;
     const float width = f.width;
     const float bend = f.bend;
     const float skew = f.skew;
@@ -789,7 +808,9 @@ void addPetal(const PetalFrame &f, float dy, int step, int n0, int n1, float *ac
     const float(*light)[3] = f.light;
     float *out = acc + first * 3;
 
-    for (int n = first; n < last; ++n, a += da, b += db, out += 3) {
+    for (int n = first; n < last; ++n, dx += fstep, out += 3) {
+        const float a = ax * dx + ca;
+        const float b = bx * dx + cb;
         if (a <= a_low || a >= 1.0f) {
             continue;
         }
@@ -839,7 +860,7 @@ void addPetal(const PetalFrame &f, float dy, int step, int n0, int n1, float *ac
 
 // The lobes over samples [n0, n1) of the row at offset dy, on a grid of the
 // given step, into dst (zero where no lobe reaches).
-void computeLobes(int side, float dy, int step, int n0, int n1, Light *dst) {
+SIRI26_HOT void computeLobes(int side, float dy, int step, int n0, int n1, Light *dst) {
     float *scratch = lobe_scratch[side];
     memset(scratch + n0 * 3, 0, sizeof(float) * (n1 - n0) * 3);
     float *peak = lobe_peak[side];
@@ -869,7 +890,9 @@ void computeLobes(int side, float dy, int step, int n0, int n1, Light *dst) {
 }
 
 // Lobe row q (area row 4 q) on the low-resolution columns [i0, i1).
-void computeLobeRow(int side, int q, int i0, int i1, Light *dst) {
+// Not inlined: cachedRow calls it from several places, and copies of it
+// would crowd the instruction cache.
+__attribute__((noinline)) SIRI26_HOT void computeLobeRow(int side, int q, int i0, int i1, Light *dst) {
     memset(dst + i0 * 3, 0, sizeof(Light) * (i1 - i0) * 3);
     const float dy = kAreaTop + 4 * q + 0.5f - kOrbCy;
     const SampleSpan span = light_spans[2 * q];
@@ -880,23 +903,37 @@ void computeLobeRow(int side, int q, int i0, int i1, Light *dst) {
     }
 }
 
-// Cached row lookup: computes row `index` into the entry not holding `keep`.
+// Cached row lookup over samples [i0, i1): computes what the entry for row
+// `index` lacks, or the whole range into the entry not holding `keep`.
+// compute(row, a, b) fills samples [a, b) of row.
 template <int kWidth, typename Compute>
-const Light *cachedRow(RowCache<kWidth> &cache, int index, int keep, Compute compute) {
+const Light *cachedRow(RowCache<kWidth> &cache, int index, int keep, int i0, int i1,
+                       Compute compute) {
     for (int e = 0; e < 2; ++e) {
         if (cache.index[e] == index) {
+            if (i0 < cache.lo[e]) {
+                compute(cache.rows[e], i0, cache.lo[e]);
+                cache.lo[e] = i0;
+            }
+            if (i1 > cache.hi[e]) {
+                compute(cache.rows[e], cache.hi[e], i1);
+                cache.hi[e] = i1;
+            }
             return cache.rows[e];
         }
     }
     const int e = cache.index[0] == keep ? 1 : 0;
     cache.index[e] = index;
-    compute(cache.rows[e]);
+    cache.lo[e] = i0;
+    cache.hi[e] = i1;
+    compute(cache.rows[e], i0, i1);
     return cache.rows[e];
 }
 
 // Low-resolution light of row j over samples [i0, i1): core, rim tint,
-// blades, and the lobes interpolated from the lobe rows.
-void computeLowRow(int side, int j, int i0, int i1, Light *dst) {
+// blades, and the lobes interpolated from the lobe rows. Not inlined, like
+// computeLobeRow.
+__attribute__((noinline)) SIRI26_HOT void computeLowRow(int side, int j, int i0, int i1, Light *dst) {
     memset(dst + i0 * 3, 0, sizeof(Light) * (i1 - i0) * 3);
     const float dy = kAreaTop + 2 * j + 0.5f - kOrbCy;
     const SampleSpan span = light_spans[j];
@@ -944,13 +981,13 @@ void computeLowRow(int side, int j, int i0, int i1, Light *dst) {
     // Lobes, from the lobe rows above and below (q and, on odd rows, q + 1).
     const int q = j >> 1;
     RowCache<kLowW> &cache = lobe_cache[side];
-    const Light *upper = cachedRow(cache, q, q + 1, [&](Light *row) {
-        computeLobeRow(side, q, i0, i1, row);
+    const Light *upper = cachedRow(cache, q, q + 1, i0, i1, [&](Light *row, int a, int b) {
+        computeLobeRow(side, q, a, b, row);
     });
     const Light *lower = upper;
     if (j & 1) {
-        lower = cachedRow(cache, q + 1, q, [&](Light *row) {
-            computeLobeRow(side, q + 1, i0, i1, row);
+        lower = cachedRow(cache, q + 1, q, i0, i1, [&](Light *row, int a, int b) {
+            computeLobeRow(side, q + 1, a, b, row);
         });
     }
     // Petals fit inside the glass, where their visibility was 255/256.
@@ -990,8 +1027,9 @@ inline uint8_t addClamp(int base, int light) {
 
 // Pixels [x0, x1) of area row `row`: glass plus the light interpolated from
 // the low-resolution rows above (upper) and below (lower, null on even
-// rows), written to out (pixel x0 first).
-void composeRow(int side, int row, int x0, int x1, const Light *upper,
+// rows), written to out (pixel x0 first). Not inlined: inside the strip
+// loop it cost about 3 fps.
+__attribute__((noinline)) SIRI26_HOT void composeRow(int side, int row, int x0, int x1, const Light *upper,
                 const Light *lower, uint8_t *out) {
     const Light *light = upper;
     if (lower != nullptr) {
@@ -1023,7 +1061,7 @@ struct StripJob {
 };
 StripJob strip_job;
 
-void renderStripSide(int side) {
+SIRI26_HOT void renderStripSide(int side) {
     const Strip &strip = *strip_job.strip;
     const int x0 = side == 0 ? strip.x_begin : strip.x_split;
     const int x1 = side == 0 ? strip.x_split : strip.x_end;
@@ -1037,13 +1075,13 @@ void renderStripSide(int side) {
     RowCache<kLowW> &cache = low_cache[side];
     for (int row = strip.row_begin; row < strip.row_end; ++row) {
         const int j = row >> 1;
-        const Light *upper = cachedRow(cache, j, j + 1, [&](Light *dst) {
-            computeLowRow(side, j, i0, i1, dst);
+        const Light *upper = cachedRow(cache, j, j + 1, i0, i1, [&](Light *dst, int a, int b) {
+            computeLowRow(side, j, a, b, dst);
         });
         const Light *lower = nullptr;
         if (row & 1) {
-            lower = cachedRow(cache, j + 1, j, [&](Light *dst) {
-                computeLowRow(side, j + 1, i0, i1, dst);
+            lower = cachedRow(cache, j + 1, j, i0, i1, [&](Light *dst, int a, int b) {
+                computeLowRow(side, j + 1, a, b, dst);
             });
         }
         uint8_t *out = strip_job.buffer
@@ -1054,14 +1092,53 @@ void renderStripSide(int side) {
     }
 }
 
+// Places strip n's split at the centre plus its offset.
+void applySplit(int n) {
+    Strip &strip = strips[n];
+    const int split = kCentreSplit + split_offset[n];
+    strip.x_split = static_cast<int16_t>(
+        split < strip.x_begin ? strip.x_begin : (split > strip.x_end ? strip.x_end : split));
+}
+
 #ifdef __XTENSA__
+// Time each side spent on the current strip, in microseconds.
+int64_t side_time_us[2] = {0, 0};
+
+void renderStripSideTimed(int side) {
+    const int64_t start = esp_timer_get_time();
+    renderStripSide(side);
+    side_time_us[side] = esp_timer_get_time() - start;
+}
+
+// Moves strip n's split toward the side that finished first: the time
+// difference, as a share of both sides' time, is that share of the strip's
+// width, halved to settle without overshooting.
+void retuneSplit(int n) {
+    const Strip &strip = strips[n];
+    const int64_t total = side_time_us[0] + side_time_us[1];
+    if (total <= 0) {
+        return;
+    }
+    const float share =
+        static_cast<float>(side_time_us[1] - side_time_us[0]) / static_cast<float>(total);
+    const int width = strip.x_end - strip.x_begin;
+    const int step = static_cast<int>(share * width * 0.5f) & ~1;
+    int split = kCentreSplit + split_offset[n] + step;
+    const int low = (strip.x_begin + kSplitMargin + 1) & ~1;
+    const int high = (strip.x_end - kSplitMargin) & ~1;
+    if (low <= high) {
+        split = split < low ? low : (split > high ? high : split);
+        split_offset[n] = split - kCentreSplit;
+    }
+}
+
 TaskHandle_t side_worker = nullptr;
 TaskHandle_t side_waiter = nullptr;
 
 void sideWorkerTask(void *) {
     for (;;) {
         ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
-        renderStripSide(0);
+        renderStripSideTimed(0);
         xTaskNotifyGive(side_waiter);
     }
 }
@@ -1077,10 +1154,13 @@ void startSideWorker() {
 }
 
 void waitSideWorker() { ulTaskNotifyTake(pdTRUE, portMAX_DELAY); }
+void renderStripSideMain() { renderStripSideTimed(1); }
 #else
-// Host preview: no second core, run its share inline.
+// Host preview: no second core, run its share inline; the split stays put.
 void startSideWorker() {}
 void waitSideWorker() { renderStripSide(0); }
+void renderStripSideMain() { renderStripSide(1); }
+void retuneSplit(int) {}
 #endif
 
 void renderFrame(float time, siri::Panel &panel) {
@@ -1100,11 +1180,13 @@ void renderFrame(float time, siri::Panel &panel) {
         // Alternate buffers across frames too: the last strip of a frame
         // may still be on its way when the next frame starts.
         uint8_t *buffer = strip_buffers[strip_parity++ & 1];
+        applySplit(n);
         strip_job.strip = &strip;
         strip_job.buffer = buffer;
         startSideWorker();
-        renderStripSide(1);
+        renderStripSideMain();
         waitSideWorker();
+        retuneSplit(n);
         panel.push(strip.x_begin, kAreaTop + strip.row_begin, strip.x_end - strip.x_begin,
                    strip.row_end - strip.row_begin, buffer);
     }
