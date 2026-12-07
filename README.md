@@ -7,9 +7,9 @@ round, glass-domed LilyGO T-Display-S3-AMOLED 1.75" ("Arc").
   <img src="preview/siri-27/preview.webp" alt="Preview">
 </p>
 
-A dark glass orb with a milky lower half, crossed by light waves that carry
-spectral fringes, followed by six fluid dots that circle, scatter through the
-centre and melt into each other. It is drawn pixel by pixel in 24-bit colour
+A dark glass orb with a milky lower half, crossed by folding sheets of light
+with spectral fringes on their edges, followed by six fluid dots that circle,
+scatter through the centre and melt into each other. It is drawn pixel by pixel in 24-bit colour
 straight to the panel at 50–60 fps: no LVGL, no graphics library.
 
 Everything runs locally on the board's ESP32-S3: every frame is computed in
@@ -84,13 +84,13 @@ pio device monitor
 T-Display-S3-AMOLED 1.75 Arc - Siri 27
 Display: 466 x 466, Siri 27, seed=..., rgb888, band=SRAM, 168..305
 Siri orb running
-Heartbeat: Siri 27 frames=1876 fps=62.5 heap=67912 psram=6819227 cpu=240 MHz
+Heartbeat: Siri 27 frames=4082 fps=65.9 render=9.02ms push=6.14ms heap=67912 psram=6819227 cpu=240 MHz
 ```
 
 A heartbeat line is printed every 30 s, with the average time per frame
 spent rendering and pushing to the panel. The fps includes the cheap frames
 of the dots and pause, so it reads higher than while the waves are on screen
-(~50 fps).
+(~58 fps idle, ~52 fps speaking).
 
 ## The animation
 
@@ -99,9 +99,18 @@ By default each cycle is 18 s long (every duration can be changed, see
 
 | Time | What you see |
 | --- | --- |
-| 0–10 s | A flash, then the waves open, play and fade out |
+| 0–4 s | A flash, then the waves open and roll as one thin ribbon (idle) |
+| 4–8 s | The ribbon opens into crossing, folding sheets that swell in speaking bursts |
+| 8–10 s | Back to the idle ribbon, which then fades out |
 | 10–17 s | The fluid dots: a ring of six that spins and pulses; every 5 s three of them fly through the centre and merge with the dots opposite |
 | 17–18 s | The plain glass, then the next cycle starts |
+
+The waves follow a screen recording of the iOS 27 Siri animation: three
+contours travel right to left and meet at the glass on both sides, and the
+two translucent sheets between them are lit from one edge, brighten where
+they fold thin and split into blue and orange along their edges. In idle the
+contours stay nearly in step; speaking spreads them so the sheets cross.
+Speaking is timed and needs no microphone.
 
 The waves are procedural: their heights, speeds and shapes are computed on
 the fly from a random seed picked at boot, smoothly blended between random
@@ -116,12 +125,17 @@ The animation durations and the main look are constants at the top of
 
 | Constant | Default | Meaning |
 | --- | --- | --- |
-| `kRunSeconds` | `10.0` | How long the waves play. `0` keeps them running forever (no dots). |
+| `kIdleSeconds` | `4.0` | Idle waves at the start, including their opening. `0` starts speaking. |
+| `kSpeakingSeconds` | `4.0` | Simulated speaking after the first idle. `0` skips it. |
+| `kIdleAfterSeconds` | `2.0` | Idle again after speaking, ending with the fade-out. |
 | `kDotsSeconds` | `7.0` | How long the dots show after the waves. `0` skips them. |
 | `kPauseSeconds` | `1.0` | Rest on the plain glass before the next cycle. |
 | `kRepeatSameMotion` | `false` | `true` replays the same wave motion every cycle. |
 | `kOrbScale` | `1.0` | Orb size. The dome hides everything beyond ~195 px from the centre, so the default lets the dome's edge frame the orb. |
 | `kDisplayBrightness` | `255` | Panel brightness, 0–255. |
+
+The waves play for the sum of the three wave durations; set all three to `0`
+to keep idle waves running forever (no dots).
 
 The dots section further down (`kDots*`, `kDot*`) controls their ring size,
 spin, pulse, scatter timing and glow.

@@ -60,7 +60,17 @@ constexpr float kFlashSeconds = 0.20f;  // flash rise at the start of a run
 constexpr float kFlashLevel = 0.86f;    // flash peak (fades as waves open)
 constexpr float kOpenStart = 0.12f;     // waves start opening
 constexpr float kOpenDuration = 0.70f;  // ...and are fully open after this
-constexpr float kRunSeconds = 10.0f;    // waves gone at this time; 0 = never
+// The waves play idle, then speaking, then idle again; the run ends with the
+// second idle (its last kCloseSeconds fade the waves out). All three 0 keeps
+// the waves running forever (idle, no dots).
+constexpr float kIdleSeconds = 4.0f;       // idle at the start (with the opening)
+constexpr float kSpeakingSeconds = 4.0f;   // simulated speech; 0 = none
+constexpr float kIdleAfterSeconds = 2.0f;  // idle again before the waves close
+constexpr float kSpeakingBlendSeconds = 0.25f;  // idle <-> speaking blend
+static_assert(kIdleSeconds >= 0.0f && kSpeakingSeconds >= 0.0f
+                  && kIdleAfterSeconds >= 0.0f,
+              "Wave durations must be nonnegative");
+constexpr float kRunSeconds = kIdleSeconds + kSpeakingSeconds + kIdleAfterSeconds;
 constexpr float kCloseSeconds = 0.60f;  // fade-out at the end of the run
 constexpr float kDotsSeconds = 7.0f;    // fluid dots after the waves; 0 = none
 constexpr float kPauseSeconds = 1.0f;   // rest between runs (glass only)
@@ -79,21 +89,45 @@ constexpr float kSineScale = static_cast<float>(kSineSize) / kTau;
 // Waves: the iOS 27 Siri AI look
 //
 // A dark glass orb with a milky lower half and a bright water line at the
-// equator. Light inside the orb is two or three thin lens-shaped strands of
-// near-white light, bounded by crossing waves. Every wave carries its own
-// narrow spectral fringe (cool, warm or rainbow), so when two waves cross the
-// fringe colors swap sides, like light dispersed at a glass edge. A soft haze
-// surrounds the strands and the glass edge picks up spectral color at the
-// equator.
+// equator. Light inside the orb is two translucent sheets between three
+// contours that travel right to left and meet at the glass on both sides
+// (modelled on a screen recording of the iOS 27 Siri animation). The sheets
+// cross and fold, are lit from one edge, brighten where they fold thin and
+// split into blue and orange along their edges. Idle keeps the contours
+// nearly in step (one thin ribbon rolling as a whole); speaking spreads them
+// and swells them in bursts. A soft haze surrounds the sheets. Three slower
+// waves (below) drive the glass edge's spectral flare and lower-rim glow.
 // ---------------------------------------------------------------------------
 
 constexpr int kWaveCount = 3;
-constexpr int kStrandCount = 3;
 constexpr int kFringeSteps = 5;
-constexpr float kFringeWidthPx = 11.0f * kOrbScale;
-constexpr float kFringeInsidePx = 3.0f;
 constexpr float kMaxWavePx = 46.0f * kOrbScale;
-constexpr float kStrandSoftPx = 2.5f;
+
+// Sheets: the contours meet at +-kSheetHalfSpan from the centre and the light
+// fades out toward there; about one wavelength spans the waves.
+constexpr float kSheetHalfSpan = 216.0f * kOrbScale;
+constexpr float kSheetLightSpan = 150.0f * kOrbScale;
+constexpr float kWavelength = 680.0f * kOrbScale;
+constexpr float kRollSeconds = 1.3f;  // travel period
+constexpr int kContours = 3;
+constexpr float kIdleAmplitude = 24.0f;       // px
+constexpr float kSpeakAmplitude = 20.0f;      // px, plus the swell part
+constexpr float kSpeakSwellAmplitude = 14.0f;
+constexpr float kSpeakRoll = 13.0f;           // px, shared roll
+// Contours ease in before they come this far from the centre line, so the
+// waves and most of their haze stay inside the band.
+constexpr float kContourRoom = 44.0f * kOrbScale;
+// Edge dispersion: colour split (px) per unit of contour slope, and its cap.
+constexpr float kDispersion = 3.0f * kOrbScale;
+constexpr float kMaxDispersion = 1.7f * kOrbScale;
+// Sheet light (x its colour): everywhere, toward its lit edge, and when
+// folded thin; the contour lines.
+constexpr float kSheetBase = 0.30f;
+constexpr float kSheetLit = 0.85f;
+constexpr float kSheetFold = 0.45f;
+constexpr float kLineGain = 90.0f;
+constexpr float kLineWidth = 2.0f * kOrbScale;  // half-width, px
+constexpr float kSheetSoft = 1.8f * kOrbScale;  // edge half-width, px
 constexpr int kRimInner = static_cast<int>(20.0f * kOrbScale + 0.5f);
 constexpr int kRimOuter = 2;
 constexpr int kFlareSteps = 33;
@@ -112,7 +146,7 @@ constexpr int kColumns = W;  // one column per pixel
 // still written. 1, 2 or 4.
 constexpr int kComputeShift = 2;
 constexpr int kComputeStep = 1 << kComputeShift;
-// Haze reach (px) and the falloff length used for haze and strand caustics.
+// Haze reach (px) and the falloff length used for the haze.
 constexpr int kHazeRows = static_cast<int>(32.0f * kOrbScale + 0.5f);
 constexpr float kFalloffLength = 18.0f * kOrbScale;
 
@@ -128,7 +162,16 @@ uint32_t total_frames = 0;
 float sine_lut[kSineSize + 1];
 float envelope_lut[W];
 float haze_x_lut[W];
-float strand_x_lut[W];
+// Indexed by distance from the centre column (sheetIndex); the waves are
+// symmetric, and full-width tables would cost internal RAM the panel
+// driver's DMA bounce buffer needs.
+constexpr int kHalfW = W / 2 + 1;
+float sheet_env_lut[kHalfW];    // contour envelope, 1 at the centre, 0 at the ends
+float sheet_light_lut[kHalfW];  // light across the waves
+inline int sheetIndex(int x) {
+    const int d = x - W / 2;
+    return d >= 0 ? d : -1 - d;
+}
 uint8_t flash_x_lut[W];
 // Haze/caustic falloff per pixel of distance (plus one guard entry for
 // interpolation).
@@ -146,6 +189,10 @@ constexpr int kRimSpan = kGlowInner + 3 + kGlowOuter + 1;
 // offset from the rim, and every patch pixel (parallel to patch_pool).
 uint8_t rim_glow_weight[kBandHeight][2][kRimSpan];
 uint8_t rim_flare_radial[kRimSpan];
+// Screen columns the rim pass covers on each side (left, right).
+constexpr int kRimColumns = 64;
+int rim_col_first[2];
+int rim_col_last[2];
 int glow_r[kGlowColors];
 int glow_g[kGlowColors];
 int glow_b[kGlowColors];
@@ -176,12 +223,9 @@ int16_t orb_row_last[kColumns];
 int16_t lit_row_first[kColumns];
 int16_t lit_row_last[kColumns];
 
-// Per-column accumulators, one entry per band row. The column pass
-// runs on both cores, each with its own set.
+// Per-column light, one entry per band row. The column pass runs on both
+// cores, each with its own set.
 struct Accum {
-    float r[kBandHeight];
-    float g[kBandHeight];
-    float b[kBandHeight];
     // Final light per row as 8-bit r/g/b in 10-bit fields (r << 20 | g << 10
     // | b), zero where it is too faint to show; interpolates with one
     // multiply-add per field group.
@@ -190,6 +234,9 @@ struct Accum {
     int last = -1;
 };
 Accum accums[2][2];  // [core][ping-pong]
+// Per-core scratch light of the sheet rows of the column being computed
+// (r, g, b per band row; only the rows in use are cleared and read).
+float sheet_light_rows[2][3][kBandHeight];
 
 struct Rgb {
     float r;
@@ -363,10 +410,15 @@ struct FringePalette {
 // One palette per wave; index 0 sits on the edge, higher indices further out.
 FringePalette fringe_palettes[kWaveCount];
 
-const Rgb kWarmLight = {255.0f, 228.0f, 196.0f};
-const Rgb kCoolLight = {204.0f, 224.0f, 255.0f};
-const Rgb kNeutralLight = {246.0f, 246.0f, 250.0f};
 const Rgb kHazeLight = {235.0f, 232.0f, 226.0f};
+
+// Highlight roll-off: light above kKnee eases toward 255 instead of
+// clipping, so bright sheets keep soft edges (and interpolate smoothly
+// between computed columns) and overlaps bloom rather than flatten.
+constexpr float kKnee = 170.0f;
+// The roll-off as a byte table over whole light levels 0..1023 (1 KB).
+constexpr int kRollOffSize = 1024;
+uint8_t roll_off_lut[kRollOffSize];
 
 void buildLuts() {
     for (int i = 0; i <= kSineSize; ++i) {
@@ -380,9 +432,28 @@ void buildLuts() {
         const float arc = sinf(kPi * progress);
         envelope_lut[x] = powf(arc, 1.25f);
         haze_x_lut[x] = powf(arc, 2.0f);
-        strand_x_lut[x] = powf(arc, 1.6f);
+        if (x >= W / 2) {
+            const float dx = fabsf(static_cast<float>(x) + 0.5f - kOrbCx);
+            const float along = minf(dx / kSheetHalfSpan, 1.0f);
+            sheet_env_lut[sheetIndex(x)] =
+                powf(maxf(0.0f, cosf(along * kPi * 0.5f)), 1.5f);
+            const float spread = dx / kSheetLightSpan;
+            sheet_light_lut[sheetIndex(x)] = expf(-spread * spread * spread);
+        }
         flash_x_lut[x] = static_cast<uint8_t>(
             255.0f * expf(-powf((progress - 0.5f) / 0.22f, 2.0f)));
+    }
+
+    for (int i = 0; i < kRollOffSize; ++i) {
+        constexpr float kRoom = 255.0f - kKnee;
+        const float light = static_cast<float>(i);
+        const float over = light - kKnee;
+        const float rolled =
+            over <= 0.0f ? light
+                         : (over >= 2.0f * kRoom
+                                ? 255.0f
+                                : kKnee + over - over * over * (0.25f / kRoom));
+        roll_off_lut[i] = static_cast<uint8_t>(minf(rolled, 255.0f));
     }
 
     for (int d = 0; d <= kHazeRows + 1; ++d) {
@@ -537,6 +608,30 @@ void buildRimWeights() {
             radial = 1.0f - static_cast<float>(o) / (kRimOuter + 1);
         }
         rim_flare_radial[offset] = toWeight8(radial);
+    }
+
+    for (int side = 0; side < 2; ++side) {
+        int first = W;
+        int last = -1;
+        for (int y = 0; y < kBandHeight; ++y) {
+            const int rim_dx = rim_dx_lut[y];
+            if (rim_dx <= 0) {
+                continue;
+            }
+            const int rim_x =
+                static_cast<int>(kOrbCx) + (side ? rim_dx : -rim_dx);
+            const int a = side ? rim_x - (kGlowInner + 3) : rim_x - kGlowOuter;
+            const int b = side ? rim_x + kGlowOuter : rim_x + kGlowInner + 3;
+            first = a < first ? a : first;
+            last = b > last ? b : last;
+        }
+        first = first < 0 ? 0 : first;
+        last = last >= W ? W - 1 : last;
+        if (last - first + 1 > kRimColumns) {
+            last = first + kRimColumns - 1;  // never at this geometry
+        }
+        rim_col_first[side] = first;
+        rim_col_last[side] = last;
     }
 
     for (int y = 0; y < kBandHeight; ++y) {
@@ -765,16 +860,8 @@ struct Wave {
     float frequency;
 };
 
-struct Strand {
-    int a;
-    int b;
-    float intensity;
-    Rgb tint;
-};
-
 struct BandState {
     Wave waves[kWaveCount];
-    Strand strands[kStrandCount];
     float loudness;
     float center;
 };
@@ -804,23 +891,55 @@ void updateBand(float time, float opening, BandState &state) {
             frequencies[i] * kPi,
         };
     }
-
-    const float tint_a = sampleValue(time, 60, 1.6f);
-    const float tint_b = sampleValue(time, 61, 1.9f);
-    state.strands[0] =
-        Strand{0, 1, 0.85f, lerpRgb(kWarmLight, kNeutralLight, tint_a)};
-    state.strands[1] =
-        Strand{1, 2, 0.62f, lerpRgb(kCoolLight, kNeutralLight, tint_b)};
-    state.strands[2] = Strand{0, 2, 0.38f, kNeutralLight};
 }
 
-inline void addLight(Accum &acc, int row, float r, float g, float b) {
-    acc.first = row < acc.first ? row : acc.first;
-    acc.last = row > acc.last ? row : acc.last;
-    acc.r[row] += r;
-    acc.g[row] += g;
-    acc.b[row] += b;
+struct RibbonState {
+    float phase;  // travel phase at the centre column
+    float speaking;
+    float amplitude[kContours];  // px at the centre
+    float offset[kContours];     // phase of each contour behind the first
+    float roll;                  // px, shared by all contours
+};
+
+RibbonState updateRibbon(float time, float speaking) {
+    // Speaking swells: warp the pulse clock so peaks bunch together. The
+    // slower phrase shape keeps the sheets open between nearby peaks.
+    const float pulse = time / 0.51f
+                        + 0.25f * fastSin(wrapPhase(time * 0.37f))
+                        + 0.14f * fastSin(wrapPhase(time * 0.62f));
+    const auto beat = static_cast<uint32_t>(pulse);
+    const float progress = pulse - static_cast<float>(beat);
+    const float attack = smoothstepf(progress / 0.23f);
+    const float release = 1.0f - smoothstepf((progress - 0.38f) / 0.62f);
+    const float accent = randomKeyframe(73, beat);
+    const float phrase = sampleValue(time, 74, 0.82f);
+    const float swell = 0.16f + 0.24f * phrase
+                        + attack * release * (0.29f + 0.38f * smoothstepf(accent));
+
+    RibbonState state;
+    state.phase = wrapPhase(time / kRollSeconds + randomKeyframe(71, 0));
+    state.speaking = speaking;
+    const float size = kOrbScale
+                       * lerpf(kIdleAmplitude,
+                               kSpeakAmplitude + kSpeakSwellAmplitude * swell,
+                               speaking);
+    // Idle keeps the contours nearly in step; speaking spreads them so the
+    // sheets cross and fold.
+    const float idle_offsets[kContours] = {0.0f, 1.0f, 2.0f};
+    const float speak_offsets[kContours] = {0.0f, 1.9f, 3.9f};
+    for (int i = 0; i < kContours; ++i) {
+        const float wander = sampleValue(time, 80 + i, 1.1f + 0.3f * i);
+        state.amplitude[i] = size * (0.72f + 0.56f * wander);
+        state.offset[i] = lerpf(idle_offsets[i], speak_offsets[i], speaking)
+                          + (0.5f + 0.4f * speaking)
+                                * (sampleValue(time, 84 + i, 1.7f) - 0.5f);
+    }
+    // Speaking also rolls the whole group up and down (idle contours in
+    // step already do).
+    state.roll = kSpeakRoll * kOrbScale * speaking;
+    return state;
 }
+
 
 // Continuous falloff for a distance in px (>= 0), linearly interpolated so
 // sub-pixel wave motion doesn't produce column-to-column brightness steps.
@@ -847,44 +966,48 @@ inline int clampRow(int row) {
     return row < 0 ? 0 : (row >= kBandHeight ? kBandHeight - 1 : row);
 }
 
-// Fringe outside one strand edge. `direction` is -1 above the strand and +1
-// below it. The palette is sampled continuously so the fringe follows the
-// edge smoothly instead of snapping to whole rows.
-void addFringe(Accum &acc, float edge, int direction,
-               const FringePalette &palette, float strength) {
-    if (strength <= 0.01f) {
-        return;
-    }
-    const float last = static_cast<float>(kFringeSteps - 1);
-    const int first_row = rowOf(edge - direction * kFringeInsidePx);
-    const int last_row = rowOf(edge + direction * kFringeWidthPx);
-    const int low = clampRow(direction < 0 ? last_row : first_row);
-    const int high = clampRow(direction < 0 ? first_row : last_row);
-
-    for (int row = low; row <= high; ++row) {
-        const float outside = (rowCenter(row) - edge) * direction;
-        if (outside <= -kFringeInsidePx || outside >= kFringeWidthPx) {
-            continue;
-        }
-        float t = maxf(outside, 0.0f) * (last / kFringeWidthPx);
-        const int index = static_cast<int>(t);
-        const int next = index < kFringeSteps - 1 ? index + 1 : index;
-        t -= static_cast<float>(index);
-        // Fade in across the edge itself.
-        const float edge_in =
-            outside < 0.0f ? 1.0f + outside * (1.0f / kFringeInsidePx) : 1.0f;
-        const float k = strength * edge_in;
-        addLight(acc, row, lerpf(palette.r[index], palette.r[next], t) * k,
-                 lerpf(palette.g[index], palette.g[next], t) * k,
-                 lerpf(palette.b[index], palette.b[next], t) * k);
-    }
+// Compress only the tallest excursions; the curve keeps them rounded as
+// they approach the limit.
+inline float limitSheetWidth(float width, float limit) {
+    constexpr float shoulder = 12.0f;
+    const float excess = maxf(0.0f, width - (limit - shoulder));
+    return width - excess * excess / (excess + shoulder);
 }
+
 
 // Glass edge inside the band: lower-rim glow plus the equator flare whose
 // height follows the waves. Starts from what the band pass left there (its
 // light where the pixel was lit this frame, else the static background).
 void drawRimReflection(int side, float flare_strength, float flare_extent) {
     const float inv_extent = 1.0f / flare_extent;
+    constexpr int kInward = kGlowInner + 3;
+    const bool glow_on = glow_active;
+    const int col_first = rim_col_first[side];
+    const int col_count = rim_col_last[side] - col_first + 1;
+
+    // Rows of each rim column holding this frame's light: inside the orb
+    // and lit (lo > hi when none).
+    int16_t lit_lo[kRimColumns];
+    int16_t lit_hi[kRimColumns];
+    // Glow color of each rim column.
+    int16_t col_r[kRimColumns];
+    int16_t col_g[kRimColumns];
+    int16_t col_b[kRimColumns];
+    for (int c = 0; c < col_count; ++c) {
+        const int x = col_first + c;
+        const int lo = orb_row_first[x] > lit_row_first[x] ? orb_row_first[x]
+                                                           : lit_row_first[x];
+        const int hi = orb_row_last[x] < lit_row_last[x] ? orb_row_last[x]
+                                                         : lit_row_last[x];
+        lit_lo[c] = static_cast<int16_t>(lo);
+        lit_hi[c] = static_cast<int16_t>(hi);
+        if (glow_on) {
+            const int ci = glow_color_index_lut[x];
+            col_r[c] = static_cast<int16_t>(glow_r[ci]);
+            col_g[c] = static_cast<int16_t>(glow_g[ci]);
+            col_b[c] = static_cast<int16_t>(glow_b[ci]);
+        }
+    }
 
     for (int y = 0; y < kBandHeight; ++y) {
         const int rim_dx = rim_dx_lut[y];
@@ -901,56 +1024,78 @@ void drawRimReflection(int side, float flare_strength, float flare_extent) {
 
         // Rows with neither flare nor glow this frame only need restoring
         // if the previous frame changed them.
-        const bool touched = vertical > 0 || (glow_active && offset_y > 0.0f);
+        const bool glowing = glow_on && offset_y > 0.0f;
+        const bool touched = vertical > 0 || glowing;
         if (!touched && !rim_row_touched[side][y]) {
             continue;
         }
         rim_row_touched[side][y] = touched;
 
-        const uint8_t *bg =
+        const int rim_x = static_cast<int>(kOrbCx) + (side ? rim_dx : -rim_dx);
+        // Screen x range covered on this side, left to right.
+        int x_first = side ? rim_x - kInward : rim_x - kGlowOuter;
+        int x_last = side ? rim_x + kGlowOuter : rim_x + kInward;
+        x_first = x_first < 0 ? 0 : x_first;
+        x_last = x_last >= W ? W - 1 : x_last;
+
+        const uint8_t *__restrict bg =
             background_buffer + static_cast<size_t>(screen_y) * W * kBpp;
-        uint8_t *out = band_buffer + static_cast<size_t>(y) * W * kBpp;
+        uint8_t *__restrict out =
+            band_buffer + static_cast<size_t>(y) * W * kBpp;
 
-        {
-            const int rim_x =
-                static_cast<int>(kOrbCx) + (side ? rim_dx : -rim_dx);
-            const uint8_t *target = rim_flare_lut[side][flare_index];
-            const uint8_t *glow = rim_glow_weight[y][side];
-            constexpr int kInward = kGlowInner + 3;
-            // Screen x range covered on this side, left to right.
-            int x_first = side ? rim_x - kInward : rim_x - kGlowOuter;
-            int x_last = side ? rim_x + kGlowOuter : rim_x + kInward;
-            x_first = x_first < 0 ? 0 : x_first;
-            x_last = x_last >= W ? W - 1 : x_last;
-
+        if (!touched) {
+            // Put back the background the last frame covered.
             for (int x = x_first; x <= x_last; ++x) {
-                const int o0 = side ? x - rim_x : rim_x - x;  // <0 inside
-                const bool lit = y >= orb_row_first[x] && y <= orb_row_last[x]
-                                 && y >= lit_row_first[x]
-                                 && y <= lit_row_last[x];
-                const int offset = o0 + kInward;
-                // Lit pixels already hold this frame's light in out.
-                uint8_t *px = out + x * kBpp;
-                const uint8_t *raw = lit ? px : bg + x * kBpp;
-                const int weight = (vertical * rim_flare_radial[offset]) >> 8;
-                const bool glowing = glow_active && glow[offset];
-
-                if (!touched || (weight <= 0 && !glowing)) {
-                    if (!lit) {
-                        copyPx(px, raw);
-                    }
-                    continue;
-                }
-
-                if (glowing) {
-                    glowApply(px, raw, x, glow[offset]);
-                } else if (!lit) {
-                    copyPx(px, raw);
-                }
-                if (weight > 0) {
-                    lerpPx(px, target, weight < 256 ? weight : 256);
+                const int c = x - col_first;
+                if (y < lit_lo[c] || y > lit_hi[c]) {
+                    copyPx(out + x * kBpp, bg + x * kBpp);
                 }
             }
+            continue;
+        }
+
+        const uint8_t *target = rim_flare_lut[side][flare_index];
+        const int tr = target[0];
+        const int tg = target[1];
+        const int tb = target[2];
+        const uint8_t *glow = rim_glow_weight[y][side];
+        // Offset from the rim plus kInward (< kInward inside): rises with x
+        // on the right, falls on the left.
+        const int step = side ? 1 : -1;
+        int offset = side ? x_first - rim_x + kInward : rim_x - x_first + kInward;
+        for (int x = x_first; x <= x_last; ++x, offset += step) {
+            const int c = x - col_first;
+            const bool lit = y >= lit_lo[c] && y <= lit_hi[c];
+            uint8_t *px = out + x * kBpp;
+            const uint8_t *raw = lit ? px : bg + x * kBpp;
+            const int weight = (vertical * rim_flare_radial[offset]) >> 8;
+            const int g = glowing ? glow[offset] : 0;
+            if (weight <= 0 && g == 0) {
+                if (!lit) {
+                    copyPx(px, raw);
+                }
+                continue;
+            }
+            int r = raw[0];
+            int gr = raw[1];
+            int b = raw[2];
+            if (g != 0) {
+                r += (col_r[c] * g) >> 8;
+                gr += (col_g[c] * g) >> 8;
+                b += (col_b[c] * g) >> 8;
+                r = r > 255 ? 255 : r;
+                gr = gr > 255 ? 255 : gr;
+                b = b > 255 ? 255 : b;
+            }
+            if (weight > 0) {
+                const int f = weight < 256 ? weight : 256;
+                r = (r * (256 - f) + tr * f) >> 8;
+                gr = (gr * (256 - f) + tg * f) >> 8;
+                b = (b * (256 - f) + tb * f) >> 8;
+            }
+            px[0] = static_cast<uint8_t>(r);
+            px[1] = static_cast<uint8_t>(gr);
+            px[2] = static_cast<uint8_t>(b);
         }
     }
 }
@@ -1009,27 +1154,24 @@ void updateGlow(const BandState &state, float opening, float height_norm) {
 // Inputs of the per-column pass for one frame.
 struct ColumnJob {
     BandState state;
+    RibbonState ribbon;
     float opening;
     float flash;
     float haze_level;
-    float fringe_level;
     float flare_strength;
     float flare_extent;
     bool refresh_patches;
 };
 ColumnJob column_job;
 
-inline void accumulateColumn(Accum &acc, int x);
+inline void accumulateColumn(Accum &acc, int x, int core);
 
 // Light for column x (only every kComputeStep-th column is computed; the
 // ones in between are interpolated when written). Clears what the
 // accumulator held before, so entries outside [first, last] are always zero.
-__attribute__((noinline)) void computeColumn(Accum &acc, int x) {
+__attribute__((noinline)) void computeColumn(Accum &acc, int x, int core) {
     if (acc.last >= acc.first) {
         const size_t count = static_cast<size_t>(acc.last - acc.first + 1);
-        memset(acc.r + acc.first, 0, count * sizeof(float));
-        memset(acc.g + acc.first, 0, count * sizeof(float));
-        memset(acc.b + acc.first, 0, count * sizeof(float));
         memset(acc.packed + acc.first, 0, count * sizeof(uint32_t));
     }
     acc.first = kBandHeight;
@@ -1037,145 +1179,369 @@ __attribute__((noinline)) void computeColumn(Accum &acc, int x) {
     if (x >= W) {
         return;
     }
-    accumulateColumn(acc, x);
+    accumulateColumn(acc, x, core);
+}
 
-    // Pack the light (with the band-edge window) for the writer.
-    for (int row = acc.first; row <= acc.last; ++row) {
-        const float window = row_window_lut[row];
-        const float r = acc.r[row] * window;
-        const float g = acc.g[row] * window;
-        const float b = acc.b[row] * window;
-        if (r + g + b <= 1.5f) {
-            continue;
+// Packs one row's light (with the band-edge window and highlight roll-off)
+// for the writer; rows too faint to show stay zero.
+inline uint32_t packValue(int row, float r, float g, float b) {
+    const float window = row_window_lut[row];
+    int ri = static_cast<int>(r * window);
+    int gi = static_cast<int>(g * window);
+    int bi = static_cast<int>(b * window);
+    ri = ri < kRollOffSize ? ri : kRollOffSize - 1;
+    gi = gi < kRollOffSize ? gi : kRollOffSize - 1;
+    bi = bi < kRollOffSize ? bi : kRollOffSize - 1;
+    const uint32_t rr = roll_off_lut[ri];
+    const uint32_t gg = roll_off_lut[gi];
+    const uint32_t bb = roll_off_lut[bi];
+    if (rr + gg + bb <= 1u) {
+        return 0;
+    }
+    return (rr << 20) | (gg << 10) | bb;
+}
+
+inline bool packLight(Accum &acc, int row, float r, float g, float b) {
+    const uint32_t value = packValue(row, r, g, b);
+    if (value == 0) {
+        return false;
+    }
+    acc.packed[row] = value;
+    return true;
+}
+
+// Haze-only rows [first, last] (outside the sheets): packed, and the lit
+// range in [lit_first, lit_last] widened to the rows that show.
+// The haze changes slowly from row to row: every other row is computed and
+// the rows between take the mean of their neighbours.
+inline uint32_t hazeValue(int row, float top, float bottom, float hr, float hg,
+                          float hb) {
+    const float y = rowCenter(row);
+    const float d = y < top ? top - y : (y > bottom ? y - bottom : 0.0f);
+    const float falloff = falloffAt(d);
+    return packValue(row, hr * falloff, hg * falloff, hb * falloff);
+}
+
+inline void packHaze(Accum &acc, int first, int last, float top, float bottom,
+                     float hr, float hg, float hb, int &lit_first,
+                     int &lit_last) {
+    if (last < first) {
+        return;
+    }
+    constexpr uint32_t kFieldMask = 0xFFu | (0xFFu << 10) | (0xFFu << 20);
+    auto store = [&](int row, uint32_t value) {
+        if (value != 0) {
+            acc.packed[row] = value;
+            lit_first = row < lit_first ? row : lit_first;
+            lit_last = row > lit_last ? row : lit_last;
         }
-        const uint32_t ri = r < 255.0f ? static_cast<uint32_t>(r) : 255u;
-        const uint32_t gi = g < 255.0f ? static_cast<uint32_t>(g) : 255u;
-        const uint32_t bi = b < 255.0f ? static_cast<uint32_t>(b) : 255u;
-        acc.packed[row] = (ri << 20) | (gi << 10) | bi;
+    };
+    uint32_t prev = hazeValue(first, top, bottom, hr, hg, hb);
+    store(first, prev);
+    int row = first + 2;
+    for (; row <= last; row += 2) {
+        const uint32_t cur = hazeValue(row, top, bottom, hr, hg, hb);
+        store(row - 1, ((prev + cur) >> 1) & kFieldMask);
+        store(row, cur);
+        prev = cur;
+    }
+    if (row - 1 == last) {
+        store(last, hazeValue(last, top, bottom, hr, hg, hb));
     }
 }
 
-// Accumulates the light of column x into acc (cleared by the caller).
-inline void accumulateColumn(Accum &acc, int x) {
+// Computes the light of column x in one pass over its rows and packs it
+// into acc (cleared by the caller).
+inline void accumulateColumn(Accum &acc, int x, int core) {
     const ColumnJob &job = column_job;
     const BandState &state = job.state;
-    const float opening = job.opening;
+    const RibbonState &ribbon = job.ribbon;
     const float flash = job.flash;
-    const float haze_level = job.haze_level;
-    const float fringe_level = job.fringe_level;
 
     const float px = static_cast<float>(x) + 0.5f;
-    const float dx = px - kOrbCx;
-
-    if (fabsf(dx) >= kOrbRadius) {
+    if (fabsf(px - kOrbCx) >= kOrbRadius) {
         return;
     }
 
-    const float progress = clampf((px - kOrbX) / kDiameter, 0.0f, 1.0f);
-    const float envelope = envelope_lut[x];
+    const float equator = state.center;
+    const float env = sheet_env_lut[sheetIndex(x)];
+    const float light = job.opening * sheet_light_lut[sheetIndex(x)];
+    if (light > 0.004f) {
+        // Contours: position and slope (for the dispersion) at this column.
+        // Arguments stay positive for the sine LUT.
+        const float k = kTau / kWavelength;
+        const float theta = ribbon.phase + (px - kOrbCx) * k + 2.0f * kTau;
+        const int xl = x > 0 ? x - 1 : x;
+        const int xr = x < W - 1 ? x + 1 : x;
+        const float env_slope =
+            (sheet_env_lut[sheetIndex(xr)] - sheet_env_lut[sheetIndex(xl)])
+            / static_cast<float>(xr - xl);
+        const float roll_s = fastSin(theta + 0.6f);
+        const float roll_c = fastSin(theta + 0.6f + kPi * 0.5f);
+        const float roll_y = ribbon.roll * env * roll_s;
+        const float roll_slope = ribbon.roll * (env_slope * roll_s + env * k * roll_c);
+        float cy[kContours];
+        float shift[kContours];  // blue moves up by this, red down
+        // Edge half-width: wider on steep contours, which move several rows
+        // between computed columns (interpolation would step them).
+        float soft[kContours];
+        float top_all = 1e9f;
+        float bottom_all = -1e9f;
+        for (int i = 0; i < kContours; ++i) {
+            const float arg = theta + ribbon.offset[i];
+            const float s = fastSin(arg);
+            const float c = fastSin(arg + kPi * 0.5f);
+            const float amplitude = ribbon.amplitude[i];
+            const float raw = roll_y + amplitude * env * s;
+            const float squeeze = raw < 0.0f ? -limitSheetWidth(-raw, kContourRoom)
+                                             : limitSheetWidth(raw, kContourRoom);
+            cy[i] = equator + squeeze;
+            const float slope = roll_slope + amplitude * (env_slope * s + env * k * c);
+            // Rising edges (slope < 0) put blue outside, falling ones red.
+            shift[i] = clampf(-slope * kDispersion, -kMaxDispersion, kMaxDispersion);
+            soft[i] = maxf(1.0f, fabsf(slope) * (0.8f * kComputeStep));
+            top_all = minf(top_all, cy[i]);
+            bottom_all = maxf(bottom_all, cy[i]);
+        }
 
-    // Wave positions for this column. Arguments stay positive for the
-    // sine LUT.
-    float wave_y[kWaveCount];
-    float span_top = state.center;
-    float span_bottom = state.center;
-    for (int i = 0; i < kWaveCount; ++i) {
-        const Wave &wave = state.waves[i];
-        const float arg = wave.phase + kTau + wave.frequency * progress * 2.0f;
-        const float shape = fastSin(arg) + 0.18f * fastSin(arg * 2.0f + 1.3f);
-        wave_y[i] = state.center + envelope * wave.amplitude * shape;
-        span_top = minf(span_top, wave_y[i]);
-        span_bottom = maxf(span_bottom, wave_y[i]);
-    }
+        int first = clampRow(rowOf(top_all - kHazeRows));
+        int last = clampRow(rowOf(bottom_all + kHazeRows));
 
-    // Haze around the strands.
-    const float haze = haze_level * haze_x_lut[x];
-    if (haze > 0.5f) {
-        const int top_row = rowOf(span_top);
-        const int bottom_row = rowOf(span_bottom);
-        const int first = clampRow(top_row - kHazeRows);
-        const int last = clampRow(bottom_row + kHazeRows);
+        // Each sheet spans two neighbouring contours; it is lit from the
+        // edge of its first contour and brightens as it folds thin.
+        struct Sheet {
+            float top[3];  // per channel r, g, b
+            float bottom[3];
+            float y0;
+            float inv;
+            float soft;
+            bool lit_top;
+            float fold;
+            Rgb color;
+        };
+        Sheet sheets[kContours - 1];
+        const Rgb sheet_colors[kContours - 1] = {
+            {255.0f, 246.0f, 236.0f},
+            {236.0f, 243.0f, 255.0f},
+        };
+        for (int j = 0; j < kContours - 1; ++j) {
+            const int a = j;
+            const int b = j + 1;
+            const bool a_top = cy[a] < cy[b];
+            const int t = a_top ? a : b;
+            const int u = a_top ? b : a;
+            Sheet &sheet = sheets[j];
+            for (int ch = 0; ch < 3; ++ch) {
+                // Blue (ch 2) grows outward on rising edges, red shrinks.
+                const float sign = static_cast<float>(ch - 1);
+                sheet.top[ch] = cy[t] - sign * shift[t];
+                sheet.bottom[ch] = cy[u] + sign * shift[u];
+            }
+            const float thickness = cy[u] - cy[t];
+            sheet.y0 = cy[t];
+            sheet.inv = 1.0f / maxf(thickness, 0.5f);
+            sheet.soft = kSheetSoft * maxf(soft[t], soft[u]);
+            sheet.lit_top = a_top;
+            sheet.fold = 1.0f / (1.0f + thickness * (1.0f / 10.0f));
+            sheet.color = sheet_colors[j];
+        }
+        const int lowest = cy[0] > cy[1] ? (cy[0] > cy[2] ? 0 : 2)
+                                         : (cy[1] > cy[2] ? 1 : 2);
+
+        // Per contour: line reach, inverse width and gain.
+        float line_reach[kContours];
+        float line_inv[kContours];
+        float line_gain[kContours];
+        float line_split[kContours];
+        for (int i = 0; i < kContours; ++i) {
+            const float width = kLineWidth * soft[i];
+            line_reach[i] = width + kMaxDispersion + 0.5f;
+            line_inv[i] = 1.0f / width;
+            line_gain[i] = light * kLineGain / soft[i];
+            // Blue toward the outside of the waves' lowest contour.
+            line_split[i] = i == lowest ? -shift[i] : shift[i];
+        }
+        float sheet_inv_soft[kContours - 1];
+        float sheet_lo[kContours - 1];
+        float sheet_hi[kContours - 1];
+        Rgb sheet_light[kContours - 1];
+        float core_top = top_all;
+        float core_bottom = bottom_all;
+        for (int j = 0; j < kContours - 1; ++j) {
+            sheet_inv_soft[j] = 1.0f / sheets[j].soft;
+            sheet_light[j] = sheets[j].color * light;
+            sheet_lo[j] = minf(sheets[j].top[0], sheets[j].top[2]) - sheets[j].soft;
+            sheet_hi[j] = maxf(sheets[j].bottom[0], sheets[j].bottom[2])
+                          + sheets[j].soft;
+            core_top = minf(core_top, minf(sheets[j].top[0], sheets[j].top[2])
+                                          - sheets[j].soft);
+            core_bottom = maxf(core_bottom,
+                               maxf(sheets[j].bottom[0], sheets[j].bottom[2])
+                                   + sheets[j].soft);
+        }
+        for (int i = 0; i < kContours; ++i) {
+            core_top = minf(core_top, cy[i] - line_reach[i]);
+            core_bottom = maxf(core_bottom, cy[i] + line_reach[i]);
+        }
+        const int core_first = clampRow(rowOf(core_top));
+        const int core_last = clampRow(rowOf(core_bottom) + 1);
+
+        // Haze around the waves, as around the old strands.
+        const float haze = job.haze_level * haze_x_lut[x];
+        const bool hazy = haze > 0.5f;
         const float hr = haze * (kHazeLight.r / 255.0f);
         const float hg = haze * (kHazeLight.g / 255.0f);
         const float hb = haze * (kHazeLight.b / 255.0f);
-        acc.first = first < acc.first ? first : acc.first;
-        acc.last = last > acc.last ? last : acc.last;
-        float y = rowCenter(first);
-        for (int row = first; row <= last; ++row, y += 1.0f) {
-            float d = 0.0f;
-            if (y < span_top) {
-                d = span_top - y;
-            } else if (y > span_bottom) {
-                d = y - span_bottom;
+        if (!hazy) {
+            first = core_first;
+            last = core_last;
+        }
+
+        // Opening flash: a white line spreading from the middle.
+        const int flash_row = rowOf(state.center);
+        const float flash_level =
+            flash > 0.0f ? flash * static_cast<float>(flash_x_lut[x]) : 0.0f;
+        if (flash_level > 0.0f) {
+            const int flash_first = clampRow(flash_row - 6);
+            const int flash_last = clampRow(flash_row + 6);
+            first = flash_first < first ? flash_first : first;
+            last = flash_last > last ? flash_last : last;
+        }
+
+        // Sheet and line light of the core rows, built sheet by sheet and
+        // line by line (each over its own rows only) in per-core scratch.
+        float *lr = sheet_light_rows[core][0];
+        float *lg = sheet_light_rows[core][1];
+        float *lb = sheet_light_rows[core][2];
+        const size_t core_count = static_cast<size_t>(core_last - core_first + 1);
+        memset(lr + core_first, 0, core_count * sizeof(float));
+        memset(lg + core_first, 0, core_count * sizeof(float));
+        memset(lb + core_first, 0, core_count * sizeof(float));
+        for (int j = 0; j < kContours - 1; ++j) {
+            const Sheet &sheet = sheets[j];
+            const int lo = clampRow(rowOf(sheet_lo[j]));
+            const int hi = clampRow(rowOf(sheet_hi[j]) + 1);
+            // Rows fully covered in all three channels skip the edge ramps.
+            const float in_top =
+                maxf(sheet.top[0], maxf(sheet.top[1], sheet.top[2])) + sheet.soft;
+            const float in_bottom =
+                minf(sheet.bottom[0], minf(sheet.bottom[1], sheet.bottom[2]))
+                - sheet.soft;
+            const float half = 0.5f * sheet_inv_soft[j];
+            const float base = kSheetBase + kSheetFold * sheet.fold;
+            const Rgb color = sheet_light[j];
+            float y = rowCenter(lo);
+            for (int row = lo; row <= hi; ++row, y += 1.0f) {
+                const float across = clampf((y - sheet.y0) * sheet.inv, 0.0f, 1.0f);
+                const float toward = sheet.lit_top ? 1.0f - across : across;
+                const float shade = base + kSheetLit * toward * toward;
+                if (y >= in_top && y <= in_bottom) {
+                    lr[row] += shade * color.r;
+                    lg[row] += shade * color.g;
+                    lb[row] += shade * color.b;
+                    continue;
+                }
+                const float cr = clampf(
+                    (minf(y - sheet.top[0], sheet.bottom[0] - y) + sheet.soft) * half,
+                    0.0f, 1.0f);
+                const float cg = clampf(
+                    (minf(y - sheet.top[1], sheet.bottom[1] - y) + sheet.soft) * half,
+                    0.0f, 1.0f);
+                const float cb = clampf(
+                    (minf(y - sheet.top[2], sheet.bottom[2] - y) + sheet.soft) * half,
+                    0.0f, 1.0f);
+                lr[row] += cr * shade * color.r;
+                lg[row] += cg * shade * color.g;
+                lb[row] += cb * shade * color.b;
             }
-            const float falloff = falloffAt(d);
-            acc.r[row] += hr * falloff;
-            acc.g[row] += hg * falloff;
-            acc.b[row] += hb * falloff;
         }
-    }
-
-    // Strands: soft white fill between two waves, fringes outside.
-    for (int s = 0; s < kStrandCount; ++s) {
-        const Strand &strand = state.strands[s];
-        const bool a_on_top = wave_y[strand.a] <= wave_y[strand.b];
-        const int top_wave = a_on_top ? strand.a : strand.b;
-        const int bottom_wave = a_on_top ? strand.b : strand.a;
-        const float top = wave_y[top_wave];
-        const float bottom = wave_y[bottom_wave];
-        const float thickness = bottom - top;
-
-        // Pinched strands still read as a thin bright line.
-        const float body = strand.intensity * opening * strand_x_lut[x]
-                           * (0.55f + 0.45f * minf(1.0f, thickness * 0.05f));
-        const int first = clampRow(rowOf(top - kStrandSoftPx));
-        const int last = clampRow(rowOf(bottom + kStrandSoftPx));
-        acc.first = first < acc.first ? first : acc.first;
-        acc.last = last > acc.last ? last : acc.last;
-        const float tr = strand.tint.r * body;
-        const float tg = strand.tint.g * body;
-        const float tb = strand.tint.b * body;
-        const bool thin = thickness < 3.0f;
-        const float middle = (top + bottom) * 0.5f;
-        float y = rowCenter(first);
-        for (int row = first; row <= last; ++row, y += 1.0f) {
-            const float inner = minf(y - top, bottom - y);
-            const float ramp =
-                clampf(inner * (1.0f / kStrandSoftPx) + 0.5f, 0.0f, 1.0f);
-            // Thin strands get a minimum core so the crossing points glow.
-            const float core =
-                thin ? (1.0f
-                        - clampf(fabsf(y - middle) * (1.0f / 3.0f), 0.0f, 1.0f))
-                           * 0.6f
-                     : 0.0f;
-            // Translucent body: bright caustic lines along both edges,
-            // a dimmer interior.
-            const float caustic =
-                0.32f + 0.48f * falloffAt(inner > 0.0f ? inner : 0.0f);
-            const float lit = ramp * caustic;
-            const float light = lit > core ? lit : core;
-            acc.r[row] += tr * light;
-            acc.g[row] += tg * light;
-            acc.b[row] += tb * light;
+        // Thin bright lines along the contours, split by dispersion.
+        for (int i = 0; i < kContours; ++i) {
+            const int lo = clampRow(rowOf(cy[i] - line_reach[i]));
+            const int hi = clampRow(rowOf(cy[i] + line_reach[i]) + 1);
+            const float inv = line_inv[i];
+            const float split = line_split[i];
+            const float gain = line_gain[i];
+            float d = rowCenter(lo) - cy[i];
+            for (int row = lo; row <= hi; ++row, d += 1.0f) {
+                const float orr = (d - split) * inv;
+                const float og = d * inv;
+                const float ob = (d + split) * inv;
+                const float qr = maxf(0.0f, 1.0f - orr * orr);
+                const float qg = maxf(0.0f, 1.0f - og * og);
+                const float qb = maxf(0.0f, 1.0f - ob * ob);
+                lr[row] += gain * qr * qr;
+                lg[row] += gain * qg * qg;
+                lb[row] += gain * qb * qb;
+            }
         }
 
-        const float fringe =
-            body * fringe_level * minf(1.0f, thickness * (1.0f / 6.0f) + 0.25f);
-        addFringe(acc, top, -1, fringe_palettes[top_wave], fringe);
-        addFringe(acc, bottom, 1, fringe_palettes[bottom_wave], fringe);
+        // Pack: haze everywhere, the scratch light on the core rows, and the
+        // opening flash when on. Lit rows are those whose light shows (the
+        // writer restores the rest).
+        int lit_first = kBandHeight;
+        int lit_last = -1;
+        const int core_lo = core_first > first ? core_first : first;
+        const int core_hi = core_last < last ? core_last : last;
+        if (hazy && flash_level <= 0.0f) {
+            packHaze(acc, first, core_lo - 1, top_all, bottom_all, hr, hg, hb,
+                     lit_first, lit_last);
+        }
+        const int pass_first = flash_level > 0.0f || !hazy ? first : core_lo;
+        const int pass_last = flash_level > 0.0f || !hazy ? last : core_hi;
+        float y = rowCenter(pass_first);
+        for (int row = pass_first; row <= pass_last; ++row, y += 1.0f) {
+            float r = 0.0f;
+            float g = 0.0f;
+            float b = 0.0f;
+            if (hazy) {
+                const float d = y < top_all ? top_all - y
+                                            : (y > bottom_all ? y - bottom_all : 0.0f);
+                const float falloff = falloffAt(d);
+                r = hr * falloff;
+                g = hg * falloff;
+                b = hb * falloff;
+            }
+            if (row >= core_first && row <= core_last) {
+                r += lr[row];
+                g += lg[row];
+                b += lb[row];
+            }
+            if (flash_level > 0.0f) {
+                const int fd = iabs(row - flash_row);
+                if (fd <= 6) {
+                    const float f = flash_level * falloff_lut[fd * 2];
+                    r += f;
+                    g += f;
+                    b += f;
+                }
+            }
+            if (packLight(acc, row, r, g, b)) {
+                lit_first = row < lit_first ? row : lit_first;
+                lit_last = row;
+            }
+        }
+        if (hazy && flash_level <= 0.0f) {
+            packHaze(acc, core_hi + 1, last, top_all, bottom_all, hr, hg, hb,
+                     lit_first, lit_last);
+        }
+        acc.first = lit_first;
+        acc.last = lit_last;
+        return;
     }
 
-    // Opening flash: a white line spreading from the middle.
+    // No waves in this column: only the opening flash.
     if (flash > 0.0f) {
         const float level = flash * static_cast<float>(flash_x_lut[x]);
         const int center_row = rowOf(state.center);
-        for (int d = -6; d <= 6; ++d) {
-            const int row = center_row + d;
-            if (row >= 0 && row < kBandHeight) {
-                const float light = level * falloff_lut[iabs(d) * 2];
-                addLight(acc, row, light, light, light);
-            }
+        const int first = clampRow(center_row - 6);
+        const int last = clampRow(center_row + 6);
+        for (int row = first; row <= last; ++row) {
+            const float f = level * falloff_lut[iabs(row - center_row) * 2];
+            packLight(acc, row, f, f, f);
         }
+        acc.first = first;
+        acc.last = last;
     }
 }
 
@@ -1232,8 +1598,9 @@ __attribute__((noinline)) void renderColumns(Accum *pair, int x_begin,
                                              int x_end) {
     Accum *prev = &pair[0];
     Accum *cur = &pair[1];
+    const int core = pair == accums[0] ? 0 : 1;
     for (int x = x_begin;; x += kComputeStep) {
-        computeColumn(*cur, x);
+        computeColumn(*cur, x, core);
         if (x > x_begin) {
             for (int k = 1; k < kComputeStep; ++k) {
                 const int column = x - kComputeStep + k;
@@ -1811,8 +2178,20 @@ bool renderFrame(float run_time, float time) {
     updateBand(time, opening, job.state);
     job.opening = opening;
     job.flash = flash;
+    // Speaking eases in at the end of the first idle and back out when it
+    // ends (the blends sit inside the speaking time).
+    float speaking = 0.0f;
+    if (kSpeakingSeconds > 0.0f) {
+        const float blend = minf(kSpeakingBlendSeconds, kSpeakingSeconds * 0.5f);
+        const float since = run_time - kIdleSeconds;
+        speaking = (kIdleSeconds > 0.0f ? easef(since / blend) : 1.0f)
+                   * easef((kSpeakingSeconds - since) / blend);
+        if (kIdleAfterSeconds <= 0.0f && since >= kSpeakingSeconds - blend) {
+            speaking = 1.0f;  // no idle after: speak until the waves close
+        }
+    }
+    job.ribbon = updateRibbon(time, speaking);
     job.haze_level = 85.0f * (0.35f + 0.65f * job.state.loudness) * opening;
-    job.fringe_level = 0.55f + 0.45f * job.state.loudness;
     const BandState &state = job.state;
 
     float height = 0.0f;
