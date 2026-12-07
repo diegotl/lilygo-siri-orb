@@ -23,9 +23,14 @@ Siri orb of iOS 14 to 26.
 
 <p align="center">
   <a href="preview/siri-27/device.mp4">
-    <img src="preview/siri-27/device.webp" alt="Siri 27 running on the board" width="480">
+    <img src="preview/siri-27/device.webp" alt="Siri 27 running on the board" width="400">
+  </a>
+  <a href="preview/siri-26/device.mp4">
+    <img src="preview/siri-26/device.webp" alt="Siri 26 running on the board" width="400">
   </a>
 </p>
+
+<p align="center">Siri 27 (left) and Siri 26 (right) on the Arc. Click either for the video.</p>
 
 ## Hardware
 
