@@ -42,6 +42,9 @@ constexpr size_t kBufferBytes = static_cast<size_t>(W) * H * kBpp;
 uint32_t start_ms = 0;
 uint32_t last_heartbeat_ms = 0;
 uint32_t heartbeat_frames = 0;
+// Time spent rendering and pushing to the panel since the last heartbeat.
+uint64_t heartbeat_render_us = 0;
+uint64_t heartbeat_push_us = 0;
 uint32_t total_frames = 0;
 int scene_band_top = 0;
 int scene_band_height = 0;
@@ -230,7 +233,11 @@ void loop() {
             memcpy(dump_frame_buffer, background_buffer, kBufferBytes);
             panel.capture = true;
         }
+        // Streaming overlaps rendering and pushing: all of it counts as
+        // render time.
+        const uint32_t render_start = micros();
         scene.renderStreamed(time, total_frames, panel);
+        heartbeat_render_us += micros() - render_start;
         if (dump) {
             panel.capture = false;
             panel.finish();
@@ -241,11 +248,16 @@ void loop() {
             assembleDumpFrame();
             writeDumpFrame();
         }
+        const uint32_t render_start = micros();
         scene.render(time, total_frames);
+        const uint32_t push_start = micros();
         pushSceneBuffer(scene_band_top, band_buffer, scene_band_height);
         if (scene.patchesChanged()) {
             pushPatches(scene);
         }
+        const uint32_t push_end = micros();
+        heartbeat_render_us += push_start - render_start;
+        heartbeat_push_us += push_end - push_start;
     }
 
     ++total_frames;
@@ -257,10 +269,16 @@ void loop() {
         const float fps = static_cast<float>(heartbeat_frames) * 1000.0f
                           / static_cast<float>(elapsed);
 
+        const float frames = heartbeat_frames > 0 ? heartbeat_frames : 1;
         Serial.printf(
-            "Heartbeat: %s frames=%lu fps=%.1f heap=%u psram=%u cpu=%u MHz\n",
+            "Heartbeat: %s frames=%lu fps=%.1f render=%.2fms push=%.2fms "
+            "heap=%u psram=%u cpu=%u MHz\n",
             SIRI_LABEL, static_cast<unsigned long>(total_frames), fps,
-            ESP.getFreeHeap(), ESP.getFreePsram(), ESP.getCpuFreqMHz());
+            heartbeat_render_us / 1000.0f / frames,
+            heartbeat_push_us / 1000.0f / frames, ESP.getFreeHeap(),
+            ESP.getFreePsram(), ESP.getCpuFreqMHz());
+        heartbeat_render_us = 0;
+        heartbeat_push_us = 0;
 
         last_heartbeat_ms = now;
         heartbeat_frames = 0;

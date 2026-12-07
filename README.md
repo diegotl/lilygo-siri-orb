@@ -87,8 +87,10 @@ Siri orb running
 Heartbeat: Siri 27 frames=1876 fps=62.5 heap=67912 psram=6819227 cpu=240 MHz
 ```
 
-A heartbeat line is printed every 30 s. The fps includes the cheap frames of
-the pause, so it reads higher than while the waves are on screen (~50 fps).
+A heartbeat line is printed every 30 s, with the average time per frame
+spent rendering and pushing to the panel. The fps includes the cheap frames
+of the dots and pause, so it reads higher than while the waves are on screen
+(~50 fps).
 
 ## The animation
 
@@ -151,6 +153,9 @@ Display: 466 x 466, Siri 26, seed=..., rgb888, band=streamed
 Siri orb running
 Heartbeat: Siri 26 frames=932 fps=31.0 heap=199572 psram=7083083 cpu=240 MHz
 ```
+
+Siri 26 sends each strip while the next one renders, so its transfer is part
+of `render` and `push` stays at 0.
 
 The look is set by constants at the top of
 [`src/siri_26.cpp`](src/siri_26.cpp): the petal table (`kPetalStyles`:
