@@ -45,11 +45,11 @@ This is the only board it has been tested on.
 ### Flash a prebuilt binary
 
 Download a binary for the **LilyGO T-Display-S3-AMOLED 1.75"** from the
-[v1.0.0 release](https://github.com/diegotl/lilygo-siri-orb/releases/tag/v1.0.0).
+[v1.1.0 release](https://github.com/diegotl/lilygo-siri-orb/releases/tag/v1.1.0).
 
-- [Siri 27](https://github.com/diegotl/lilygo-siri-orb/releases/download/v1.0.0/lilygo-arc-siri-27.bin)
-- [Siri 26](https://github.com/diegotl/lilygo-siri-orb/releases/download/v1.0.0/lilygo-arc-siri-26.bin)
-- [SHA-256 checksums](https://github.com/diegotl/lilygo-siri-orb/releases/download/v1.0.0/SHA256SUMS)
+- [Siri 27](https://github.com/diegotl/lilygo-siri-orb/releases/download/v1.1.0/lilygo-arc-siri-27.bin)
+- [Siri 26](https://github.com/diegotl/lilygo-siri-orb/releases/download/v1.1.0/lilygo-arc-siri-26.bin)
+- [SHA-256 checksums](https://github.com/diegotl/lilygo-siri-orb/releases/download/v1.1.0/SHA256SUMS)
 
 Connect the Arc over USB and use [esptool 5](https://docs.espressif.com/projects/esptool/en/latest/esp32s3/)
 to write the downloaded binary at `0x0`. Replace `PORT` with your serial
