@@ -148,12 +148,14 @@ spin, pulse, scatter timing and glow.
 
 The classic Siri orb (iOS 14 to 26) has translucent sheets of colour that
 narrow and brighten along one side as they turn. Two curved blades carry
-colour out from the white core, and the glass reflects the moving petals in
-soft arcs. The 380 px glass sphere fills most of the Arc's visible width.
+colour out from the white core. The glass is a dim teal haze, tinted by the
+petals that point toward each part of it and lit by a thin rim line, with
+colours matched to a screen recording of the real orb. The 380 px glass
+sphere fills most of the Arc's visible width.
 The renderer fits each petal's projected outline inside the rim so that
 the tips stay clear of the dome's compressed outer edge. The orb runs
 continuously with motion seeded at boot. The optimized renderer measured
-31.0 fps in its first 30 seconds on the Arc.
+31.7 fps in its first 30 seconds on the Arc.
 
 To flash it instead of Siri 27:
 
@@ -165,7 +167,7 @@ pio run -e siri-26 -t upload
 T-Display-S3-AMOLED 1.75 Arc - Siri 26
 Display: 466 x 466, Siri 26, seed=..., rgb888, band=streamed
 Siri orb running
-Heartbeat: Siri 26 frames=932 fps=31.0 heap=199572 psram=7083083 cpu=240 MHz
+Heartbeat: Siri 26 frames=952 fps=31.7 render=31.48ms push=0.00ms heap=194988 psram=7083083 cpu=240 MHz
 ```
 
 Siri 26 sends each strip while the next one renders, so its transfer is part

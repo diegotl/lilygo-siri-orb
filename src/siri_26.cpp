@@ -72,19 +72,22 @@ constexpr float kOrbCy = H * 0.5f;
 // Pixel sizes below are for an orb 180 px in radius.
 constexpr float kPx = kOrbRadius / 180.0f;
 
-// Background and glass (RGB, 0..255): black, with a dark sphere whose rim
-// barely shows.
+// Background and glass (RGB, 0..255), matched to a screen recording of the
+// real orb: black, with a dim teal sphere (the petals tint it further, see
+// the rim tint below), a light rim line just inside its edge and a teal
+// glow around it.
 constexpr float kBackground[3] = {0, 0, 0};
-constexpr float kHalo[3] = {1, 3, 4};  // faint glow just outside the rim
-constexpr float kHaloPx = 8.0f * kPx;
-constexpr float kGlassTop[3] = {1, 2, 3};  // sphere interior
-constexpr float kGlassBottom[3] = {0, 1, 2};
-constexpr float kInnerRing[3] = {1, 3, 5};  // soft light inside the rim
-constexpr float kInnerRingPx = 14.0f * kPx;
-constexpr float kRimTop[3] = {4, 5, 6};  // faint rim line
-constexpr float kRimSide[3] = {2, 3, 4};
-constexpr float kRimBottom[3] = {2, 3, 5};
-constexpr float kRimPx = 1.5f * kPx;
+constexpr float kHalo[3] = {4, 13, 15};  // glow just outside the rim
+constexpr float kHaloPx = 22.0f * kPx;
+constexpr float kGlassTop[3] = {8, 17, 23};  // sphere interior
+constexpr float kGlassBottom[3] = {8, 20, 21};
+constexpr float kInnerRing[3] = {12, 24, 28};  // soft light inside the rim
+constexpr float kInnerRingPx = 10.0f * kPx;
+constexpr float kRimTop[3] = {34, 42, 52};  // rim line
+constexpr float kRimSide[3] = {28, 38, 44};
+constexpr float kRimBottom[3] = {30, 44, 48};
+constexpr float kRimPx = 2.0f * kPx;
+constexpr float kRimInsetPx = 4.0f * kPx;  // the line's centre, inside the edge
 
 // Petals.
 enum class Shape { Blade, Lobe };
@@ -149,12 +152,21 @@ constexpr float kCoreGlowFadeWidthPx = 70.0f * kPx;
 constexpr float kCoreLow = 0.7f;
 constexpr float kCoreBreathSpeed = 1.3f;
 
-// Refraction: the glass rim, and just outside it, take the colour of the
-// petals that reach toward them.
+// Refraction: the glass, and just outside its rim, take the colour of the
+// petals that point toward each direction, as a haze over the whole sphere
+// that is strongest near the rim (kHazeCentre of that at the centre).
 constexpr int kRimBins = 64;              // directions around the rim
-constexpr float kRimInPx = 38.0f * kPx;   // tinted zone inside the rim
-constexpr float kRimOutPx = 10.0f * kPx;  // ...and outside it
-constexpr float kRimTintGain = 0.16f;
+constexpr float kRimOutPx = 10.0f * kPx;  // tinted zone outside the rim
+constexpr float kHazeCentre = 0.35f;
+constexpr float kRimTintGain = 0.55f;
+// A petal tints the glass even when its tip is far from the rim (this share
+// of its full tint), over its angular spread widened by kTintSpread (rad).
+constexpr float kTintFloor = 0.4f;
+constexpr float kTintSpread = 0.8f;
+// The real glass leans to magenta: the tint's colour balance.
+constexpr float kTintBalance[3] = {1.3f, 0.85f, 0.95f};
+// Outside the rim, this share of the tint.
+constexpr float kTintOutside = 0.35f;
 
 // Motion: each petal spins on screen, tilts and flips, and breathes in
 // width, length, bend and brightness, all at its own speeds; the speeds are
@@ -409,7 +421,8 @@ void glassPixel(float x, float y, float out[3]) {
     }
 
     // Thin rim line, its colour drifting around the circle.
-    const float line = expf(-(inside * inside) / (kRimPx * kRimPx));
+    const float line_at = inside + kRimInsetPx;
+    const float line = expf(-(line_at * line_at) / (kRimPx * kRimPx));
     if (line > 0.002f) {
         const float angle = atan2f(dy, dx);  // 0 = right, pi/2 = bottom
         const float top_left = 0.5f + 0.5f * cosf(angle + 2.2f);
@@ -538,11 +551,13 @@ void buildScene(uint8_t *background, uint32_t seed) {
                          + kCoreGlowLevel * expf(-r / (kCoreGlowPx * 0.45f))
                                * (1.0f - smooth((r - kCoreGlowFadePx) / kCoreGlowFadeWidthPx)));
         const float inside = r - kOrbRadius;
-        float rim = inside < 0.0f ? expf(inside / (kRimInPx * 0.48f))
-                                  : expf(-inside / (kRimOutPx * 0.4f));
-        // Taper both ends of the tinted zone to zero.
-        rim *= smooth((r - (kOrbRadius - kRimInPx)) / (4.0f * kPx))
-               * smooth((kOuterRadius - r) / (4.0f * kPx));
+        float rim = inside < 0.0f
+                        ? kHazeCentre
+                              + (1.0f - kHazeCentre)
+                                    * smooth((r - 0.25f * kOrbRadius) / (0.72f * kOrbRadius))
+                        : kTintOutside * expf(-inside / (kRimOutPx * 0.4f));
+        // Taper the outer end of the tinted zone to zero.
+        rim *= smooth((kOuterRadius - r) / (4.0f * kPx));
         e.rim = static_cast<uint8_t>(255.0f * clamp01(rim) + 0.5f);
     }
 
@@ -712,14 +727,17 @@ void updateRimTint() {
     memset(raw, 0, sizeof(raw));
     for (int k = 0; k < kPetalCount; ++k) {
         const PetalFrame &f = petal_frame[k];
-        const float near = smooth((f.rim_reach / kOrbRadius - 0.59f) / 0.35f) * f.strength;
+        const float near =
+            (kTintFloor + (1.0f - kTintFloor) * smooth((f.rim_reach / kOrbRadius - 0.59f) / 0.35f))
+            * f.strength;
         const float *light = f.light[kLengthSteps * 3 / 4];
         for (int j = 0; j < kRimBins; ++j) {
             const float angle = (j + 0.5f) * kTau / kRimBins;
             float delta = fmodf(angle - f.rim_angle, kTau);
             delta = delta < 0.0f ? delta + kTau : delta;
             delta = delta > kPi ? kTau - delta : delta;
-            const float weight = near * smooth(1.0f - delta / (f.rim_spread * 1.6f));
+            const float weight =
+                near * smooth(1.0f - delta / (f.rim_spread * 1.6f + kTintSpread));
             if (weight > 0.0f) {
                 for (int c = 0; c < 3; ++c) {
                     raw[j][c] += light[c] * weight;
@@ -733,7 +751,8 @@ void updateRimTint() {
         const float *next = raw[(j + 1) % kRimBins];
         for (int c = 0; c < 3; ++c) {
             rim_tint_light[j][c] = toLight(
-                kRimTintGain * (0.25f * prev[c] + 0.5f * raw[j][c] + 0.25f * next[c]));
+                kRimTintGain * kTintBalance[c]
+                * (0.25f * prev[c] + 0.5f * raw[j][c] + 0.25f * next[c]));
         }
     }
     for (int c = 0; c < 3; ++c) {
