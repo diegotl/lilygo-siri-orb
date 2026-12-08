@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 
 namespace siri {
@@ -37,6 +38,7 @@ public:
     virtual int bandTop() const = 0;
     virtual int bandHeight() const = 0;
     virtual void build(uint16_t *background, uint16_t *band, uint32_t seed) = 0;
+    virtual bool ready() const { return true; }
     virtual void render(float time, uint32_t frame_count) = 0;
 
     // Optional patches; the launcher pushes them after the band whenever
@@ -63,6 +65,19 @@ public:
 
 // One renderer is linked per build (see platformio.ini), chosen with
 // SIRI_VERSION.
+Scene &siri6Scene();
+#if !defined(__XTENSA__)
+struct Siri6Timing {
+    int64_t startMs;
+    int durationMs;
+    int listeningStartMs;
+    int listeningMs;
+    int thinkingStartMs;
+    int completionStartMs;
+};
+Siri6Timing siri6Timing();
+void setSiri6Atlas(const uint8_t *bytes, std::size_t size);  // host loader
+#endif
 Scene &siri26Scene();  // siri_26.cpp
 Scene &siri27Scene();  // siri_27.cpp
 

@@ -1,12 +1,15 @@
 // T-Display-S3-AMOLED 1.75" "Arc" - Siri orb launcher.
 //
 // The display setup, buffer allocation, heartbeat and serial dump live here;
-// the renderers are in siri_26.cpp (iOS 26) and siri_27.cpp (iOS 27). The
-// build links one of them, picked by SIRI_VERSION (see platformio.ini).
+// the build links one renderer, picked by SIRI_VERSION (see platformio.ini).
 
 #include <Arduino.h>
 #include <esp_heap_caps.h>
 #include <string.h>
+
+#if !defined(__XTENSA__)
+#include <cstdlib>
+#endif
 
 #include "co5300.h"
 #include "pin_config.h"
@@ -16,14 +19,17 @@
 #define SIRI_VERSION 27
 #endif
 
-#if SIRI_VERSION == 26
+#if SIRI_VERSION == 6
+#define SIRI_LABEL "Siri 6"
+#define SIRI_SCENE siri6Scene
+#elif SIRI_VERSION == 26
 #define SIRI_LABEL "Siri 26"  // name in the serial log
 #define SIRI_SCENE siri26Scene
 #elif SIRI_VERSION == 27
 #define SIRI_LABEL "Siri 27"
 #define SIRI_SCENE siri27Scene
 #else
-#error "SIRI_VERSION must be 26 or 27"
+#error "SIRI_VERSION must be 6, 26 or 27"
 #endif
 
 namespace {
@@ -60,7 +66,13 @@ public:
 
     void push(int16_t x, int16_t y, int16_t w, int16_t h,
               const uint8_t *pixels) override {
+#if SIRI_VERSION == 6
+        const uint32_t start = micros();
+#endif
         co5300::pushAsync(x, y, w, h, pixels);
+#if SIRI_VERSION == 6
+        heartbeat_push_us += micros() - start;
+#endif
         if (capture) {
             uint8_t *frame = reinterpret_cast<uint8_t *>(dump_frame_buffer);
             for (int row = 0; row < h; ++row) {
@@ -71,7 +83,15 @@ public:
         }
     }
 
-    void finish() override { co5300::finishPush(); }
+    void finish() override {
+#if SIRI_VERSION == 6
+        const uint32_t start = micros();
+#endif
+        co5300::finishPush();
+#if SIRI_VERSION == 6
+        heartbeat_push_us += micros() - start;
+#endif
+    }
 };
 
 LauncherPanel panel;
@@ -168,6 +188,16 @@ void setup() {
 
     const uint32_t seed = esp_random();
     scene.build(background_buffer, band_buffer, seed);
+#if SIRI_VERSION == 6
+    if (!scene.ready()) {
+        Serial.println("Siri 6 atlas or scene buffers could not be initialized");
+#ifdef __XTENSA__
+        while (true) delay(1000);
+#else
+        std::exit(1);
+#endif
+    }
+#endif
     if (!streaming) {
         scene.render(0.0f, 0);
     }
@@ -212,6 +242,7 @@ void setup() {
         Serial.printf("%s, %d..%d\n", band_buffer_internal ? "SRAM" : "PSRAM",
                       scene_band_top, scene_band_top + scene_band_height - 1);
     }
+    heartbeat_push_us = 0;
     Serial.println("Siri orb running");
 }
 
@@ -233,11 +264,17 @@ void loop() {
             memcpy(dump_frame_buffer, background_buffer, kBufferBytes);
             panel.capture = true;
         }
-        // Streaming overlaps rendering and pushing: all of it counts as
-        // render time.
+        // Streaming lets DMA overlap rendering with transfers.
+#if SIRI_VERSION == 6
+        const uint64_t push_before = heartbeat_push_us;
+#endif
         const uint32_t render_start = micros();
         scene.renderStreamed(time, total_frames, panel);
-        heartbeat_render_us += micros() - render_start;
+        uint32_t render_elapsed = micros() - render_start;
+#if SIRI_VERSION == 6
+        render_elapsed -= heartbeat_push_us - push_before;
+#endif
+        heartbeat_render_us += render_elapsed;
         if (dump) {
             panel.capture = false;
             panel.finish();
