@@ -3,19 +3,13 @@
 An animated orb inspired by the iOS 27 Siri AI animations, running on the
 round, glass-domed LilyGO T-Display-S3-AMOLED 1.75" ("Arc").
 
-<p align="center">
-  <img src="preview/siri-27/preview.webp" alt="Siri 27 preview">
-</p>
+<img src="preview/siri-27/preview.webp" alt="Siri 27 preview" align="left" width="220" hspace="12">
 
-A dark glass orb with a milky lower half, crossed by folding sheets of light
-with spectral fringes on their edges, followed by six fluid dots that circle,
-scatter through the centre and melt into each other. It is drawn pixel by pixel
-in 24-bit colour straight to the panel at 50–60 fps, without LVGL or a graphics
-library.
+A dark glass orb with a milky lower half, crossed by folding sheets of light with spectral fringes on their edges, followed by six fluid dots that circle, scatter through the centre and melt into each other. It is drawn pixel by pixel in 24-bit colour straight to the panel at 50–60 fps, without LVGL or a graphics library.
 
-Everything runs locally on the board's ESP32-S3. The device renders each frame
-in real time, with no network connection, no prerecorded video and no
-companion app.
+Everything runs locally on the board's ESP32-S3. The device renders each frame in real time, with no network connection, no prerecorded video and no companion app.
+
+<br clear="left">
 
 The repo also includes the classic orb from iOS 14 to 26 in [Siri 26](#siri-26)
 and the iOS 6 microphone button in [Siri 6](#siri-6).
@@ -24,14 +18,17 @@ and the iOS 6 microphone button in [Siri 6](#siri-6).
 
 <p align="center">
   <a href="preview/siri-27/device.mp4">
-    <img src="preview/siri-27/device.webp" alt="Siri 27 running on the board" width="400">
+    <img src="preview/siri-27/device.webp" alt="Siri 27 running on the board" width="260">
   </a>
   <a href="preview/siri-26/device.mp4">
-    <img src="preview/siri-26/device.webp" alt="Siri 26 running on the board" width="400">
+    <img src="preview/siri-26/device.webp" alt="Siri 26 running on the board" width="260">
+  </a>
+  <a href="preview/siri-6/device.mp4">
+    <img src="preview/siri-6/device.webp" alt="Siri 6 running on the board" width="260">
   </a>
 </p>
 
-<p align="center">Siri 27 (left) and Siri 26 (right) on the Arc. Click either for the video.</p>
+<p align="center">Siri 27, Siri 26 and Siri 6 on the Arc, from left to right. Click any preview to watch the video.</p>
 
 ## Hardware
 
@@ -155,20 +152,11 @@ spin, pulse, scatter timing and glow.
 
 ## Siri 26
 
-<p align="center">
-  <img src="preview/siri-26/preview.webp" alt="Siri 26 preview">
-</p>
+<img src="preview/siri-26/preview.webp" alt="Siri 26 preview" align="left" width="220" hspace="12">
 
-The classic Siri orb (iOS 14 to 26) has translucent sheets of colour that
-narrow and brighten along one side as they turn. Two curved blades carry
-colour out from the white core. The glass is a dim teal haze, tinted by the
-petals that point toward each part of it and lit by a thin rim line, with
-colours matched to a screen recording of the real orb. The 380 px glass
-sphere fills most of the Arc's visible width.
-The renderer fits each petal's projected outline inside the rim so that
-the tips stay clear of the dome's compressed outer edge. The orb runs
-continuously with motion seeded at boot. The optimized renderer measured
-31.7 fps in its first 30 seconds on the Arc.
+The classic Siri orb (iOS 14 to 26) has translucent sheets of colour that narrow and brighten along one side as they turn. Two curved blades carry colour out from the white core. The glass is a dim teal haze, tinted by the petals that point toward each part of it and lit by a thin rim line, with colours matched to a screen recording of the real orb. The 380 px glass sphere fills most of the Arc's visible width. The renderer fits each petal's projected outline inside the rim so that the tips stay clear of the dome's compressed outer edge. The orb runs continuously with motion seeded at boot. The optimized renderer measured 31.7 fps in its first 30 seconds on the Arc.
+
+<br clear="left">
 
 To flash it instead of Siri 27:
 
@@ -193,19 +181,13 @@ colour, strength, shape, size, bend), `kMotionSpeed` (overall pace),
 
 ## Siri 6
 
-<p align="center">
-  <img src="preview/siri-6/preview.webp" alt="Siri 6 microphone button listening, thinking, and flashing">
-</p>
+<img src="preview/siri-6/preview.webp" alt="Siri 6 microphone button listening, thinking, and flashing" align="left" width="220" hspace="12">
 
-The iOS 6 microphone button fills the Arc’s visible circle. It pulses
-twice, then listens for a randomly chosen two to four seconds. The purple
-meter hovers around halfway during simulated speech, sometimes filling
-completely on an accent or emptying during a pause.
+The iOS 6 microphone button fills the Arc’s visible circle. It pulses twice, then listens for a randomly chosen two to four seconds. The purple meter hovers around halfway during simulated speech, sometimes filling completely on an accent or emptying during a pause.
 
-Thinking lasts two to six seconds. The ring sweeps in over the first
-second, then completes a turn every 0.84 seconds. A final 36° turn leads
-into a white flash with a violet halo below the rim. The flash fades to
-idle before the next cycle.
+Thinking lasts two to six seconds. The ring sweeps in over the first second, then completes a turn every 0.84 seconds. A final 36° turn leads into a white flash with a violet halo below the rim. The flash fades to idle before the next cycle.
+
+<br clear="left">
 
 PlatformIO embeds the bundled [atlas](assets/siri6/atlas.bin) using the
 matching [header](assets/siri6/atlas.h). The atlas is 3.30 MiB and contains
