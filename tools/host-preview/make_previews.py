@@ -4,7 +4,7 @@
 For each version (27 and 26, or the ones given as arguments), runs build.sh
 into a temporary directory, then writes to preview/siri-<version>/:
   preview.webp       the host preview's run at half resolution (60 fps for
-                     Siri 27, 30 fps for Siri 26) as lossless animated WebP
+                     Siri 6 and 27, 30 fps for Siri 26) as lossless animated WebP
   contact-sheet.png  12 labelled frames across it
   full-frame.png     one full-resolution frame
 
@@ -29,6 +29,7 @@ LABEL_HEIGHT = 22
 # Per version: the full-resolution frame to keep, and the contact sheet
 # times in seconds (see host_main.cpp for what each run covers).
 VERSIONS = {
+    "6": {"fps": 60},
     # One cycle: waves, dots, pause.
     "27": {
         "fps": 60,
@@ -58,7 +59,16 @@ def make(version):
                   for path in sorted(frames_dir.glob("frame_*.ppm"))]
         if not frames:
             sys.exit(f"Siri {version}: no frames produced")
-        full = Image.open(frames_dir / config["full_frame"]).convert("RGB")
+        if version == "6":
+            timing, sheet = (frames_dir / "timing.txt").read_text().splitlines()
+            full_ms, _, _ = map(int, timing.split())
+            full_path = f"full_{full_ms:05d}.ppm"
+            sheet_indices = list(map(int, sheet.split()))
+        else:
+            full_path = config["full_frame"]
+            sheet_indices = [min(round(seconds * fps), len(frames) - 1)
+                             for seconds in config["sheet_times"]]
+        full = Image.open(frames_dir / full_path).convert("RGB")
 
     out_dir = PREVIEW_DIR / f"siri-{version}"
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -73,14 +83,12 @@ def make(version):
 
     full.save(out_dir / "full-frame.png", optimize=True)
 
-    sheet_times = config["sheet_times"]
     thumb_w, thumb_h = frames[0].size
-    rows = (len(sheet_times) + SHEET_COLUMNS - 1) // SHEET_COLUMNS
+    rows = (len(sheet_indices) + SHEET_COLUMNS - 1) // SHEET_COLUMNS
     sheet = Image.new("RGB", (SHEET_COLUMNS * thumb_w,
                               rows * (thumb_h + LABEL_HEIGHT)))
     draw = ImageDraw.Draw(sheet)
-    for n, seconds in enumerate(sheet_times):
-        index = min(round(seconds * fps), len(frames) - 1)
+    for n, index in enumerate(sheet_indices):
         x = (n % SHEET_COLUMNS) * thumb_w
         y = (n // SHEET_COLUMNS) * (thumb_h + LABEL_HEIGHT)
         sheet.paste(frames[index], (x, y))
@@ -92,7 +100,7 @@ def make(version):
 
 
 def main():
-    versions = sys.argv[1:] or list(VERSIONS)
+    versions = sys.argv[1:] or ["27", "26"]
     for version in versions:
         if version not in VERSIONS:
             sys.exit(f"unknown version {version} (expected one of "

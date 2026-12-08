@@ -3,34 +3,32 @@
 An animated orb inspired by the iOS 27 Siri AI animations, running on the
 round, glass-domed LilyGO T-Display-S3-AMOLED 1.75" ("Arc").
 
-<p align="center">
-  <img src="preview/siri-27/preview.webp" alt="Preview">
-</p>
+<img src="preview/siri-27/preview.webp" alt="Siri 27 preview" align="left" width="220" hspace="12">
 
-A dark glass orb with a milky lower half, crossed by folding sheets of light
-with spectral fringes on their edges, followed by six fluid dots that circle,
-scatter through the centre and melt into each other. It is drawn pixel by pixel in 24-bit colour
-straight to the panel at 50–60 fps: no LVGL, no graphics library.
+A dark glass orb with a milky lower half, crossed by folding sheets of light with spectral fringes on their edges, followed by six fluid dots that circle, scatter through the centre and melt into each other. It is drawn pixel by pixel in 24-bit colour straight to the panel at 50–60 fps, without LVGL or a graphics library.
 
-Everything runs locally on the board's ESP32-S3: every frame is computed in
-real time on the device, with no network connection, no prerecorded video
-and no companion app.
+Everything runs locally on the board's ESP32-S3. The device renders each frame in real time, with no network connection, no prerecorded video and no companion app.
 
-The repo also includes a second animation, [Siri 26](#siri-26): the classic
-Siri orb of iOS 14 to 26.
+<br clear="left">
+
+The repo also includes the classic orb from iOS 14 to 26 in [Siri 26](#siri-26)
+and the iOS 6 microphone button in [Siri 6](#siri-6).
 
 ## On the device
 
 <p align="center">
   <a href="preview/siri-27/device.mp4">
-    <img src="preview/siri-27/device.webp" alt="Siri 27 running on the board" width="400">
+    <img src="preview/siri-27/device.webp" alt="Siri 27 running on the board" width="260">
   </a>
   <a href="preview/siri-26/device.mp4">
-    <img src="preview/siri-26/device.webp" alt="Siri 26 running on the board" width="400">
+    <img src="preview/siri-26/device.webp" alt="Siri 26 running on the board" width="260">
+  </a>
+  <a href="preview/siri-6/device.mp4">
+    <img src="preview/siri-6/device.webp" alt="Siri 6 running on the board" width="260">
   </a>
 </p>
 
-<p align="center">Siri 27 (left) and Siri 26 (right) on the Arc. Click either for the video.</p>
+<p align="center">Siri 27, Siri 26 and Siri 6 on the Arc, from left to right. Click any preview to watch the video.</p>
 
 ## Hardware
 
@@ -49,6 +47,7 @@ Download a binary for the **LilyGO T-Display-S3-AMOLED 1.75"** from the
 
 - [Siri 27](https://github.com/diegotl/lilygo-siri-orb/releases/download/v1.1.0/lilygo-arc-siri-27.bin)
 - [Siri 26](https://github.com/diegotl/lilygo-siri-orb/releases/download/v1.1.0/lilygo-arc-siri-26.bin)
+- [Siri 6](https://github.com/diegotl/lilygo-siri-orb/releases/download/v1.2.0/lilygo-arc-siri-6.bin)
 - [SHA-256 checksums](https://github.com/diegotl/lilygo-siri-orb/releases/download/v1.1.0/SHA256SUMS)
 
 Connect the Arc over USB and use [esptool 5](https://docs.espressif.com/projects/esptool/en/latest/esp32s3/)
@@ -65,15 +64,21 @@ hold **BOOT** while plugging in the board, then release it and retry.
 
 ### Build and flash from source
 
-Install [PlatformIO](https://platformio.org/install) (the CLI or the VS Code
-extension), connect the board over USB and run:
+Install [PlatformIO](https://platformio.org/install), connect the board
+over USB, and clone the repository.
 
 ```bash
 git clone https://github.com/diegotl/lilygo-siri-orb.git
 cd lilygo-siri-orb
-pio run -t upload                # Siri 27 (the default)
-pio run -e siri-26 -t upload     # or Siri 26
 ```
+
+Run the upload command for the animation you want.
+
+| Animation | Build and flash |
+| --- | --- |
+| Siri 27 (default) | `pio run -t upload` |
+| Siri 26 | `pio run -e siri-26 -t upload` |
+| Siri 6 | `pio run -e siri-6 -t upload` |
 
 PlatformIO detects the serial port. If you have several devices connected,
 add `--upload-port <port>`. If the upload fails, hold the **BOOT** button
@@ -92,15 +97,13 @@ Siri orb running
 Heartbeat: Siri 27 frames=4082 fps=65.9 render=9.02ms push=6.14ms heap=67912 psram=6819227 cpu=240 MHz
 ```
 
-A heartbeat line is printed every 30 s, with the average time per frame
-spent rendering and pushing to the panel. The fps includes the cheap frames
-of the dots and pause, so it reads higher than while the waves are on screen
-(~58 fps idle, ~52 fps speaking).
+A heartbeat is printed every 30 seconds. It reports the frame rate and
+time spent rendering and pushing frames to the panel.
 
-## The animation
+## Siri 27
 
-By default each cycle is 18 s long (every duration can be changed, see
-[Customizing](#customizing)):
+Each cycle runs for 18 seconds by default. See [Customizing](#customizing)
+to adjust the phase durations.
 
 | Time | What you see |
 | --- | --- |
@@ -115,14 +118,16 @@ contours travel right to left and meet at the glass on both sides, and the
 two translucent sheets between them are lit from one edge, brighten where
 they fold thin and split into blue and orange along their edges. In idle the
 contours stay nearly in step; speaking spreads them so the sheets cross.
-Speaking is timed and needs no microphone.
+Speaking is timed and needs no microphone. The waves run at roughly 58 fps
+while idle and 52 fps while speaking. The heartbeat also includes the dots
+and pause, which are faster to render.
 
 The waves are procedural: their heights, speeds and shapes are computed on
 the fly from a random seed picked at boot, smoothly blended between random
 targets, with nothing stored or prerecorded. The motion continues from one
 cycle to the next, so no two cycles look the same.
 
-## Customizing
+### Customizing
 
 The animation durations and the main look are constants at the top of
 [`src/siri_27.cpp`](src/siri_27.cpp). Change them and run
@@ -147,20 +152,11 @@ spin, pulse, scatter timing and glow.
 
 ## Siri 26
 
-<p align="center">
-  <img src="preview/siri-26/preview.webp" alt="Siri 26 preview">
-</p>
+<img src="preview/siri-26/preview.webp" alt="Siri 26 preview" align="left" width="220" hspace="12">
 
-The classic Siri orb (iOS 14 to 26) has translucent sheets of colour that
-narrow and brighten along one side as they turn. Two curved blades carry
-colour out from the white core. The glass is a dim teal haze, tinted by the
-petals that point toward each part of it and lit by a thin rim line, with
-colours matched to a screen recording of the real orb. The 380 px glass
-sphere fills most of the Arc's visible width.
-The renderer fits each petal's projected outline inside the rim so that
-the tips stay clear of the dome's compressed outer edge. The orb runs
-continuously with motion seeded at boot. The optimized renderer measured
-31.7 fps in its first 30 seconds on the Arc.
+The classic Siri orb (iOS 14 to 26) has translucent sheets of colour that narrow and brighten along one side as they turn. Two curved blades carry colour out from the white core. The glass is a dim teal haze, tinted by the petals that point toward each part of it and lit by a thin rim line, with colours matched to a screen recording of the real orb. The 380 px glass sphere fills most of the Arc's visible width. The renderer fits each petal's projected outline inside the rim so that the tips stay clear of the dome's compressed outer edge. The orb runs continuously with motion seeded at boot. The optimized renderer measured 31.7 fps in its first 30 seconds on the Arc.
+
+<br clear="left">
 
 To flash it instead of Siri 27:
 
@@ -183,27 +179,51 @@ The look is set by constants at the top of
 colour, strength, shape, size, bend), `kMotionSpeed` (overall pace),
 `kOrbScale` and `kDisplayBrightness`.
 
+## Siri 6
+
+<img src="preview/siri-6/preview.webp" alt="Siri 6 microphone button listening, thinking, and flashing" align="left" width="220" hspace="12">
+
+The iOS 6 microphone button fills the Arc’s visible circle. It pulses twice, then listens for a randomly chosen two to four seconds. The purple meter hovers around halfway during simulated speech, sometimes filling completely on an accent or emptying during a pause.
+
+Thinking lasts two to six seconds. The ring sweeps in over the first second, then completes a turn every 0.84 seconds. A final 36° turn leads into a white flash with a violet halo below the rim. The flash fades to idle before the next cycle.
+
+<br clear="left">
+
+PlatformIO embeds the bundled [atlas](assets/siri6/atlas.bin) using the
+matching [header](assets/siri6/atlas.h). The atlas is 3.30 MiB and contains
+the base image, 26 fill keyframes, the thinking-ring profiles, and the
+completion flash. The renderer composes at the panel’s native 466 × 466
+resolution and sends only the part of each strip that covers the animation.
+
+The timing constants are at the top of [src/siri_6.cpp](src/siri_6.cpp).
+The host preview shows two consecutive cycles. Set `SIRI_SEED` to replay
+a particular pair. For optional level smoothing in the host preview, set
+`SIRI6_CONTENT_CROSSFADE_SECONDS=0.25f`.
+
 ## Preview on your computer
 
 `tools/host-preview/` compiles the real launcher and renderer for your
 computer, with a fake display driver, and writes PPM frames at 60 fps for
-Siri 27 and 30 fps for Siri 26:
+Siri 27 and Siri 6, and 30 fps for Siri 26:
 
 ```bash
-./tools/host-preview/build.sh                  # Siri 27, frames in /tmp/siri-host-27/
-./tools/host-preview/build.sh out/             # or in a directory of your choice
-SIRI_VERSION=26 ./tools/host-preview/build.sh  # Siri 26, frames in /tmp/siri-host-26/
+./tools/host-preview/build.sh                   # Siri 27, frames in /tmp/siri-host-27/
+./tools/host-preview/build.sh out/              # or in a directory of your choice
+SIRI_VERSION=26 ./tools/host-preview/build.sh   # Siri 26, frames in /tmp/siri-host-26/
+SIRI_VERSION=6 ./tools/host-preview/build.sh  # Siri 6, two cycles
 ```
 
 It needs a C++17 compiler (set `CXX` to choose one). The seed is fixed so
 runs repeat; set `SIRI_SEED` to try another. To regenerate the images in
-[`preview/siri-27/`](preview/siri-27/) and
-[`preview/siri-26/`](preview/siri-26/) (needs Python 3 and Pillow):
+[`preview/siri-27/`](preview/siri-27/),
+[`preview/siri-26/`](preview/siri-26/) and
+[`preview/siri-6/`](preview/siri-6/) (needs Python 3 and Pillow):
 
 ```bash
 pip install pillow
-python3 tools/host-preview/make_previews.py      # both
-python3 tools/host-preview/make_previews.py 26   # or one of them
+python3 tools/host-preview/make_previews.py        # Siri 27 and 26
+python3 tools/host-preview/make_previews.py 26     # one of them
+python3 tools/host-preview/make_previews.py 6    # Siri 6
 ```
 
 ## Frame dump
@@ -222,6 +242,7 @@ src/
   main.cpp        launcher: buffers, setup, main loop, heartbeat, frame dump
   siri_27.cpp     the Siri 27 animation (pure pixel rendering, no Arduino calls)
   siri_26.cpp     the Siri 26 animation (likewise)
+  siri_6.cpp      the native 466 px Siri 6 animation
   co5300.cpp      CO5300 QSPI driver on top of ESP-IDF's spi_master
 tools/host-preview/
   build.sh, host_main.cpp, ...   desktop preview
