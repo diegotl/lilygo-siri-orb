@@ -1,18 +1,18 @@
 # Siri Orb for the LilyGO T-Display-S3 AMOLED 1.75"
 
-An animated orb inspired by the iOS 27 Siri AI animations, running on the
-round, glass-domed LilyGO T-Display-S3-AMOLED 1.75" ("Arc").
+Siri animations for the round, glass-domed LilyGO
+T-Display-S3-AMOLED 1.75" ("Arc"):
 
-<img src="preview/siri-27/preview.webp" alt="Siri 27 preview" align="left" width="220" hspace="12">
+| Animation | Inspired by |
+| --- | --- |
+| [Siri 27](#siri-27) (default) | The iOS 27 Siri AI animation |
+| [Siri 26](#siri-26) | The classic Siri orb from iOS 14 to 26 |
+| [Siri 6](#siri-6) | The iOS 6 microphone button |
 
-A dark glass orb with a milky lower half, crossed by folding sheets of light with spectral fringes on their edges, followed by six fluid dots that circle, scatter through the centre and melt into each other. It is drawn pixel by pixel in 24-bit colour straight to the panel at 50–60 fps, without LVGL or a graphics library.
-
-Everything runs locally on the board's ESP32-S3. The device renders each frame in real time, with no network connection, no prerecorded video and no companion app.
-
-<br clear="left">
-
-The repo also includes the classic orb from iOS 14 to 26 in [Siri 26](#siri-26)
-and the iOS 6 microphone button in [Siri 6](#siri-6).
+Everything runs locally on the board's ESP32-S3. The device draws each frame
+pixel by pixel in 24-bit colour, straight to the panel, without LVGL or a
+graphics library. It needs no network connection, prerecorded video or
+companion app.
 
 ## On the device
 
@@ -100,9 +100,17 @@ Heartbeat: Siri 27 frames=4082 fps=65.9 render=9.02ms push=6.14ms heap=67912 psr
 A heartbeat is printed every 30 seconds. It reports the frame rate and
 time spent rendering and pushing frames to the panel.
 
-## Siri 27
+## Animations
 
-Each cycle runs for 18 seconds by default. See [Customizing](#customizing)
+### Siri 27
+
+<img src="preview/siri-27/preview.webp" alt="Siri 27 preview" align="left" width="220" hspace="12">
+
+A dark glass orb with a milky lower half, crossed by folding sheets of light with spectral fringes on their edges, followed by six fluid dots that circle, scatter through the centre and melt into each other. It runs at 50–60 fps.
+
+<br clear="left">
+
+Each cycle runs for 18 seconds by default. See [Customizing Siri 27](#customizing-siri-27)
 to adjust the phase durations.
 
 | Time | What you see |
@@ -127,7 +135,7 @@ the fly from a random seed picked at boot, smoothly blended between random
 targets, with nothing stored or prerecorded. The motion continues from one
 cycle to the next, so no two cycles look the same.
 
-### Customizing
+#### Customizing Siri 27
 
 The animation durations and the main look are constants at the top of
 [`src/siri_27.cpp`](src/siri_27.cpp). Change them and run
@@ -150,19 +158,13 @@ to keep idle waves running forever (no dots).
 The dots section further down (`kDots*`, `kDot*`) controls their ring size,
 spin, pulse, scatter timing and glow.
 
-## Siri 26
+### Siri 26
 
 <img src="preview/siri-26/preview.webp" alt="Siri 26 preview" align="left" width="220" hspace="12">
 
 The classic Siri orb (iOS 14 to 26) has translucent sheets of colour that narrow and brighten along one side as they turn. Two curved blades carry colour out from the white core. The glass is a dim teal haze, tinted by the petals that point toward each part of it and lit by a thin rim line, with colours matched to a screen recording of the real orb. The 380 px glass sphere fills most of the Arc's visible width. The renderer fits each petal's projected outline inside the rim so that the tips stay clear of the dome's compressed outer edge. The orb runs continuously with motion seeded at boot. The optimized renderer measured 31.7 fps in its first 30 seconds on the Arc.
 
 <br clear="left">
-
-To flash it instead of Siri 27:
-
-```bash
-pio run -e siri-26 -t upload
-```
 
 ```text
 T-Display-S3-AMOLED 1.75 Arc - Siri 26
@@ -177,9 +179,10 @@ of `render` and `push` stays at 0.
 The look is set by constants at the top of
 [`src/siri_26.cpp`](src/siri_26.cpp): the petal table (`kPetalStyles`:
 colour, strength, shape, size, bend), `kMotionSpeed` (overall pace),
-`kOrbScale` and `kDisplayBrightness`.
+`kOrbScale` and `kDisplayBrightness`. Flash it with
+`pio run -e siri-26 -t upload`.
 
-## Siri 6
+### Siri 6
 
 <img src="preview/siri-6/preview.webp" alt="Siri 6 microphone button listening, thinking, and flashing" align="left" width="220" hspace="12">
 
@@ -195,10 +198,8 @@ the base image, 26 fill keyframes, the thinking-ring profiles, and the
 completion flash. The renderer composes at the panel’s native 466 × 466
 resolution and sends only the part of each strip that covers the animation.
 
-The timing constants are at the top of [src/siri_6.cpp](src/siri_6.cpp).
-The host preview shows two consecutive cycles. Set `SIRI_SEED` to replay
-a particular pair. For optional level smoothing in the host preview, set
-`SIRI6_CONTENT_CROSSFADE_SECONDS=0.25f`.
+The timing constants are at the top of [`src/siri_6.cpp`](src/siri_6.cpp).
+Flash it with `pio run -e siri-6 -t upload`.
 
 ## Preview on your computer
 
@@ -210,11 +211,15 @@ Siri 27 and Siri 6, and 30 fps for Siri 26:
 ./tools/host-preview/build.sh                   # Siri 27, frames in /tmp/siri-host-27/
 ./tools/host-preview/build.sh out/              # or in a directory of your choice
 SIRI_VERSION=26 ./tools/host-preview/build.sh   # Siri 26, frames in /tmp/siri-host-26/
-SIRI_VERSION=6 ./tools/host-preview/build.sh  # Siri 6, two cycles
+SIRI_VERSION=6 ./tools/host-preview/build.sh    # Siri 6, two cycles
 ```
 
 It needs a C++17 compiler (set `CXX` to choose one). The seed is fixed so
-runs repeat; set `SIRI_SEED` to try another. To regenerate the images in
+runs repeat; set `SIRI_SEED` to try another. For Siri 6, the preview shows
+two consecutive cycles, and `SIRI6_CONTENT_CROSSFADE_SECONDS=0.25f` enables
+optional level smoothing.
+
+To regenerate the images in
 [`preview/siri-27/`](preview/siri-27/),
 [`preview/siri-26/`](preview/siri-26/) and
 [`preview/siri-6/`](preview/siri-6/) (needs Python 3 and Pillow):
@@ -223,7 +228,7 @@ runs repeat; set `SIRI_SEED` to try another. To regenerate the images in
 pip install pillow
 python3 tools/host-preview/make_previews.py        # Siri 27 and 26
 python3 tools/host-preview/make_previews.py 26     # one of them
-python3 tools/host-preview/make_previews.py 6    # Siri 6
+python3 tools/host-preview/make_previews.py 6      # Siri 6
 ```
 
 ## Frame dump
@@ -248,27 +253,40 @@ tools/host-preview/
   build.sh, host_main.cpp, ...   desktop preview
 ```
 
+- The panel runs in 24-bit colour. In 16-bit colour, the dark greys of the
+  glass showed visible dither dots on the AMOLED.
+- Siri 27 and Siri 26 render on both CPU cores: a worker task on the second
+  core draws part of each frame while the main loop draws the rest.
+
+**Siri 27**
+
 - The static glass is drawn once into a full-screen buffer in PSRAM and sent
   to the panel at startup. Each frame, only the band around the waves is
   redrawn, in internal RAM, and pushed to the panel, along with small patches
   for the glow along the lower rim. The dots redraw only the area they cover.
-- Both CPU cores render: a worker task on the second core draws the left half
-  of each frame while the main loop draws the right half.
+- The worker core draws the left half of each frame and the main loop the
+  right half.
 - The wave light is computed every 4th pixel column and interpolated in
   between; every pixel is still written. Sine lookups use a table, and the
   wave phase is kept wrapped to avoid slowdowns over time.
-- The panel runs in 24-bit colour. In 16-bit colour, the dark greys of the
-  glass showed visible dither dots on the AMOLED.
-- Siri 26 redraws the whole orb every frame. It renders it in strips of 24
-  rows and sends each strip to the panel in the background (DMA) while the
-  next one renders, both cores again splitting each strip; each strip's
-  split moves every frame toward the core that finished first, so neither
-  waits long for the other. Its light is
-  computed on a half-resolution grid (the soft lobes on every fourth row)
-  and interpolated. The renderer precomputes each row's lit span and limits
-  petal blending to the part of the row the petals can reach. The glass comes
-  from the static background. The per-pixel render path runs from internal
-  RAM (IRAM) rather than through the flash cache.
+
+**Siri 26**
+
+- The whole orb is redrawn every frame, in strips of 24 rows. Each strip is
+  sent to the panel in the background (DMA) while the next one renders.
+- Both cores split each strip; each strip's split moves every frame toward
+  the core that finished first, so neither waits long for the other.
+- The light is computed on a half-resolution grid (the soft lobes on every
+  fourth row) and interpolated. The renderer precomputes each row's lit span
+  and limits petal blending to the part of the row the petals can reach.
+- The glass comes from the static background. The per-pixel render path runs
+  from internal RAM (IRAM) rather than through the flash cache.
+
+**Siri 6**
+
+- Frames are composed from the embedded atlas (see [Siri 6](#siri-6)) at the
+  native 466 × 466 resolution, sending only the part of each strip that
+  covers the animation.
 
 ## License
 
