@@ -5,7 +5,7 @@ T-Display-S3-AMOLED 1.75" ("Arc"):
 
 | Animation | Inspired by |
 | --- | --- |
-| [Siri 27](#siri-27) (default) | The iOS 27 Siri AI animation |
+| [Siri 27](#siri-27) | The iOS 27 Siri AI animation |
 | [Siri 26](#siri-26) | The classic Siri orb from iOS 14 to 26 |
 | [Siri 6](#siri-6) | The iOS 6 microphone button |
 
@@ -48,7 +48,6 @@ Download a binary for the **LilyGO T-Display-S3-AMOLED 1.75"** from the
 - [Siri 27](https://github.com/diegotl/lilygo-siri-orb/releases/download/v1.2.0/lilygo-arc-siri-27.bin)
 - [Siri 26](https://github.com/diegotl/lilygo-siri-orb/releases/download/v1.2.0/lilygo-arc-siri-26.bin)
 - [Siri 6](https://github.com/diegotl/lilygo-siri-orb/releases/download/v1.2.0/lilygo-arc-siri-6.bin)
-- [SHA-256 checksums](https://github.com/diegotl/lilygo-siri-orb/releases/download/v1.2.0/SHA256SUMS)
 
 Connect the Arc over USB and use [esptool 5](https://docs.espressif.com/projects/esptool/en/latest/esp32s3/)
 to write the downloaded binary at `0x0`. Replace `PORT` with your serial
@@ -76,7 +75,7 @@ Run the upload command for the animation you want.
 
 | Animation | Build and flash |
 | --- | --- |
-| Siri 27 (default) | `pio run -t upload` |
+| Siri 27 | `pio run -e siri-27 -t upload` |
 | Siri 26 | `pio run -e siri-26 -t upload` |
 | Siri 6 | `pio run -e siri-6 -t upload` |
 
@@ -108,10 +107,13 @@ time spent rendering and pushing frames to the panel.
 
 A dark glass orb with a milky lower half, crossed by folding sheets of light with spectral fringes on their edges, followed by six fluid dots that circle, scatter through the centre and melt into each other. It runs at 50–60 fps.
 
+The waves follow a screen recording of the iOS 27 Siri animation: three contours travel right to left and meet at the glass on both sides, and the two translucent sheets between them are lit from one edge, brighten where they fold thin and split into blue and orange along their edges. In idle the contours stay nearly in step; speaking spreads them so the sheets cross. Speaking is timed and needs no microphone.
+
+The waves are procedural: their heights, speeds and shapes are computed on the fly from a random seed picked at boot, smoothly blended between random targets, with nothing stored or prerecorded. The motion continues from one cycle to the next, so no two cycles look the same.
+
 <br clear="left">
 
-Each cycle runs for 18 seconds by default. See [Customizing Siri 27](#customizing-siri-27)
-to adjust the phase durations.
+Each cycle runs for 18 seconds by default:
 
 | Time | What you see |
 | --- | --- |
@@ -121,42 +123,9 @@ to adjust the phase durations.
 | 10–17 s | The fluid dots: a ring of six that spins and pulses; every 5 s three of them fly through the centre and merge with the dots opposite |
 | 17–18 s | The plain glass, then the next cycle starts |
 
-The waves follow a screen recording of the iOS 27 Siri animation: three
-contours travel right to left and meet at the glass on both sides, and the
-two translucent sheets between them are lit from one edge, brighten where
-they fold thin and split into blue and orange along their edges. In idle the
-contours stay nearly in step; speaking spreads them so the sheets cross.
-Speaking is timed and needs no microphone. The waves run at roughly 58 fps
-while idle and 52 fps while speaking. The heartbeat also includes the dots
-and pause, which are faster to render.
-
-The waves are procedural: their heights, speeds and shapes are computed on
-the fly from a random seed picked at boot, smoothly blended between random
-targets, with nothing stored or prerecorded. The motion continues from one
-cycle to the next, so no two cycles look the same.
-
-#### Customizing Siri 27
-
-The animation durations and the main look are constants at the top of
-[`src/siri_27.cpp`](src/siri_27.cpp). Change them and run
-`pio run -t upload` again:
-
-| Constant | Default | Meaning |
-| --- | --- | --- |
-| `kIdleSeconds` | `4.0` | Idle waves at the start, including their opening. `0` starts speaking. |
-| `kSpeakingSeconds` | `4.0` | Simulated speaking after the first idle. `0` skips it. |
-| `kIdleAfterSeconds` | `2.0` | Idle again after speaking, ending with the fade-out. |
-| `kDotsSeconds` | `7.0` | How long the dots show after the waves. `0` skips them. |
-| `kPauseSeconds` | `1.0` | Rest on the plain glass before the next cycle. |
-| `kRepeatSameMotion` | `false` | `true` replays the same wave motion every cycle. |
-| `kOrbScale` | `1.0` | Orb size. The dome hides everything beyond ~195 px from the centre, so the default lets the dome's edge frame the orb. |
-| `kDisplayBrightness` | `255` | Panel brightness, 0–255. |
-
-The waves play for the sum of the three wave durations; set all three to `0`
-to keep idle waves running forever (no dots).
-
-The dots section further down (`kDots*`, `kDot*`) controls their ring size,
-spin, pulse, scatter timing and glow.
+The waves run at roughly 58 fps while idle and 52 fps while speaking. The
+heartbeat also includes the dots and pause, which are faster to render.
+Flash it with `pio run -e siri-27 -t upload`.
 
 ### Siri 26
 
@@ -176,11 +145,7 @@ Heartbeat: Siri 26 frames=952 fps=31.7 render=31.48ms push=0.00ms heap=194988 ps
 Siri 26 sends each strip while the next one renders, so its transfer is part
 of `render` and `push` stays at 0.
 
-The look is set by constants at the top of
-[`src/siri_26.cpp`](src/siri_26.cpp): the petal table (`kPetalStyles`:
-colour, strength, shape, size, bend), `kMotionSpeed` (overall pace),
-`kOrbScale` and `kDisplayBrightness`. Flash it with
-`pio run -e siri-26 -t upload`.
+Flash it with `pio run -e siri-26 -t upload`.
 
 ### Siri 6
 
@@ -198,8 +163,12 @@ the base image, 26 fill keyframes, the thinking-ring profiles, and the
 completion flash. The renderer composes at the panel’s native 466 × 466
 resolution and sends only the part of each strip that covers the animation.
 
-The timing constants are at the top of [`src/siri_6.cpp`](src/siri_6.cpp).
 Flash it with `pio run -e siri-6 -t upload`.
+
+## Customizing
+
+Each animation's durations and look are constants at the top of its source
+file. See [CUSTOMIZING.md](CUSTOMIZING.md) for what each one does.
 
 ## Preview on your computer
 
