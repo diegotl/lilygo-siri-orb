@@ -43,19 +43,19 @@ This is the only board it has been tested on.
 ### Flash a prebuilt binary
 
 Download a binary for the **LilyGO T-Display-S3-AMOLED 1.75"** from the
-[v1.1.0 release](https://github.com/diegotl/lilygo-siri-orb/releases/tag/v1.1.0).
+[v1.2.0 release](https://github.com/diegotl/lilygo-siri-orb/releases/tag/v1.2.0).
 
-- [Siri 27](https://github.com/diegotl/lilygo-siri-orb/releases/download/v1.1.0/lilygo-arc-siri-27.bin)
-- [Siri 26](https://github.com/diegotl/lilygo-siri-orb/releases/download/v1.1.0/lilygo-arc-siri-26.bin)
+- [Siri 27](https://github.com/diegotl/lilygo-siri-orb/releases/download/v1.2.0/lilygo-arc-siri-27.bin)
+- [Siri 26](https://github.com/diegotl/lilygo-siri-orb/releases/download/v1.2.0/lilygo-arc-siri-26.bin)
 - [Siri 6](https://github.com/diegotl/lilygo-siri-orb/releases/download/v1.2.0/lilygo-arc-siri-6.bin)
-- [SHA-256 checksums](https://github.com/diegotl/lilygo-siri-orb/releases/download/v1.1.0/SHA256SUMS)
+- [SHA-256 checksums](https://github.com/diegotl/lilygo-siri-orb/releases/download/v1.2.0/SHA256SUMS)
 
 Connect the Arc over USB and use [esptool 5](https://docs.espressif.com/projects/esptool/en/latest/esp32s3/)
 to write the downloaded binary at `0x0`. Replace `PORT` with your serial
 port and use the filename for the version you downloaded.
 
 ```bash
-esptool --chip esp32s3 --port PORT --baud 921600 write-flash 0x0 lilygo-arc-siri-27.bin
+esptool --chip esp32s3 --port PORT --baud 115200 write-flash 0x0 lilygo-arc-siri-27.bin
 ```
 
 The merged image replaces the existing firmware and clears settings stored
