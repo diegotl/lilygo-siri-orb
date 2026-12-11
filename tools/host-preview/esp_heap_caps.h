@@ -15,3 +15,5 @@
 inline void *heap_caps_malloc(size_t size, uint32_t) {
     return std::malloc(size);
 }
+
+inline void heap_caps_free(void *pointer) { std::free(pointer); }

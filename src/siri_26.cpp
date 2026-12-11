@@ -1044,12 +1044,22 @@ inline uint8_t addClamp(int base, int light) {
     return value > 255 ? 255 : static_cast<uint8_t>(value);
 }
 
+// Bytes from one pixel of a turned strip row to the next (siri_scene.h),
+// per side; set by renderStripSide() and only read at 90 and 270 degrees,
+// where it depends on the strip's height.
+ptrdiff_t turn_pixel_step[2] = {kBpp, kBpp};
+
 // Pixels [x0, x1) of area row `row`: glass plus the light interpolated from
 // the low-resolution rows above (upper) and below (lower, null on even
-// rows), written to out (pixel x0 first). Not inlined: inside the strip
-// loop it cost about 3 fps.
+// rows), written to out (pixel x0 first, then on by the turned strip's pixel
+// step). Not inlined: inside the strip loop it cost about 3 fps.
 __attribute__((noinline)) SIRI26_HOT void composeRow(int side, int row, int x0, int x1, const Light *upper,
                 const Light *lower, uint8_t *out) {
+    // A constant except at 90 and 270 degrees, so the upright loop is as
+    // before; turned, only where the pixels are stored changes.
+    const ptrdiff_t step = siri::kRotation == 0     ? kBpp
+                           : siri::kRotation == 180 ? -kBpp
+                                                    : turn_pixel_step[side];
     const Light *light = upper;
     if (lower != nullptr) {
         Light *blend = blend_rows[side];
@@ -1062,13 +1072,14 @@ __attribute__((noinline)) SIRI26_HOT void composeRow(int side, int row, int x0, 
     const uint8_t *glass =
         background_buffer + (static_cast<size_t>(kAreaTop + row) * W + x0) * kBpp;
     const Light *l = light + (x0 >> 1) * 3;
-    for (int x = x0; x < x1; x += 2, glass += 2 * kBpp, out += 2 * kBpp, l += 3) {
+    for (int x = x0; x < x1; x += 2, glass += 2 * kBpp, out += 2 * step, l += 3) {
+        uint8_t *next = out + step;
         out[0] = addClamp(glass[0], l[0] >> kLightShift);
         out[1] = addClamp(glass[1], l[1] >> kLightShift);
         out[2] = addClamp(glass[2], l[2] >> kLightShift);
-        out[3] = addClamp(glass[3], (l[0] + l[3]) >> (kLightShift + 1));
-        out[4] = addClamp(glass[4], (l[1] + l[4]) >> (kLightShift + 1));
-        out[5] = addClamp(glass[5], (l[2] + l[5]) >> (kLightShift + 1));
+        next[0] = addClamp(glass[3], (l[0] + l[3]) >> (kLightShift + 1));
+        next[1] = addClamp(glass[4], (l[1] + l[4]) >> (kLightShift + 1));
+        next[2] = addClamp(glass[5], (l[2] + l[5]) >> (kLightShift + 1));
     }
 }
 
@@ -1088,6 +1099,9 @@ SIRI26_HOT void renderStripSide(int side) {
         return;
     }
     const int width = strip.x_end - strip.x_begin;
+    // The strip buffer holds the strip turned (siri_scene.h).
+    const siri::TurnLayout layout = siri::turnLayout(width, strip.row_end - strip.row_begin);
+    turn_pixel_step[side] = layout.pixel;
     // Low-resolution samples this side reads (odd pixels read one more).
     const int i0 = x0 / 2;
     const int i1 = x1 / 2 + 1;
@@ -1103,10 +1117,8 @@ SIRI26_HOT void renderStripSide(int side) {
                 computeLowRow(side, j + 1, a, b, dst);
             });
         }
-        uint8_t *out = strip_job.buffer
-                       + (static_cast<size_t>(row - strip.row_begin) * width
-                          + (x0 - strip.x_begin))
-                             * kBpp;
+        uint8_t *out =
+            strip_job.buffer + layout.at(x0 - strip.x_begin, row - strip.row_begin);
         composeRow(side, row, x0, x1, upper, lower, out);
     }
 }

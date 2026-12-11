@@ -100,6 +100,46 @@ constexpr int kPixels = kSide * kSide;
 constexpr int kCropPixels = kFillW * kFillH;
 constexpr int kHeaderSize = 68;
 
+// Rotation (siri_scene.h). The scene works in panel orientation: at startup
+// the colour frame, the fill crop and mask, the flash and the ring geometry
+// are laid out the way the panel shows them, so each frame composes panel
+// rows with the same contiguous copies whatever the rotation, and its strips
+// go out already turned. kSide is also the panel's side.
+static_assert(kSide == kTurnSide, "Siri 6 fills the whole panel");
+
+// The fill crop on the panel.
+constexpr TurnRect kCrop = panelRect(kFillX, kFillY, kFillW, kFillH);
+constexpr int kCropX = kCrop.x;
+constexpr int kCropY = kCrop.y;
+constexpr int kCropW = kCrop.w;
+constexpr int kCropH = kCrop.h;
+
+// The scene rectangle shown in panel rectangle (x, y, w, h): the inverse of
+// panelRect().
+constexpr TurnRect sceneRect(int x, int y, int w, int h) {
+    return kRotation == 90    ? TurnRect{y, kSide - x - w, h, w}
+           : kRotation == 180 ? TurnRect{kSide - x - w, kSide - y - h, w, h}
+           : kRotation == 270 ? TurnRect{kSide - y - h, x, h, w}
+                              : TurnRect{x, y, w, h};
+}
+
+// Lays out the upright scene rectangle (x, y, w, h), w x h items of
+// `upright`, as the panel shows it: panel row by panel row into `turned`.
+template <typename T>
+void turnRect(const T *upright, T *turned, int x, int y, int w, int h) {
+    const TurnRect panel = panelRect(x, y, w, h);
+    for (int row = 0; row < panel.h; ++row) {
+        for (int column = 0; column < panel.w; ++column) {
+            const TurnPoint scene = scenePoint(panel.x + column, panel.y + row);
+            turned[row * panel.w + column] = upright[(scene.y - y) * w + scene.x - x];
+        }
+    }
+}
+
+struct Rgb888 {
+    uint8_t channel[3];
+};
+
 uint16_t read16(const uint8_t *p) {
     return p[0] | (static_cast<uint16_t>(p[1]) << 8);
 }
@@ -445,7 +485,12 @@ public:
 #else
         if (!atlas.open(atlasBytes, atlasSize)) return;
 #endif
-        baseFb = reinterpret_cast<uint8_t *>(background);
+        // The launcher keeps the upright background; the fill blends over
+        // a panel-oriented copy of it.
+        uprightFb = reinterpret_cast<uint8_t *>(background);
+        baseFb = kRotation == 0 ? uprightFb
+                                : static_cast<uint8_t *>(heap_caps_malloc(
+                                      kPixels * 3, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
         sceneFb = static_cast<uint8_t *>(heap_caps_malloc(kPixels * 3, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
         fillKeyframes = static_cast<uint16_t *>(heap_caps_malloc(
             kFillCount * kCropPixels * 2, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
@@ -456,18 +501,18 @@ public:
         for (auto &strip : strips) {
             strip = static_cast<uint8_t *>(heap_caps_malloc(kStripBytes, MALLOC_CAP_DMA));
         }
-        if (!sceneFb || !fillKeyframes || !flashBuf || !ringProfile
+        if (!baseFb || !sceneFb || !fillKeyframes || !flashBuf || !ringProfile
             || !maskCopy || !strips[0] || !strips[1]) return;
         // The flash plane is still unused. Borrow it while decoding
         // the delta-compressed fill keyframes.
         uint16_t *const fillBase = flashBuf;
         decodeBase(fillBase);
-        std::memcpy(maskCopy, atlas.mask(), kCropPixels);
-        for (int y = 0; y < kFillH; ++y) {
-            int first = kFillW;
+        turnRect(atlas.mask(), maskCopy, kFillX, kFillY, kFillW, kFillH);
+        for (int y = 0; y < kCropH; ++y) {
+            int first = kCropW;
             int last = 0;
-            for (int x = 0; x < kFillW; ++x) {
-                if (maskCopy[y * kFillW + x] != 0) {
+            for (int x = 0; x < kCropW; ++x) {
+                if (maskCopy[y * kCropW + x] != 0) {
                     if (x < first) first = x;
                     if (x > last) last = x;
                 }
@@ -475,12 +520,24 @@ public:
             maskX0[y] = static_cast<uint16_t>(first);
             maskX1[y] = static_cast<uint16_t>(last + 1);
         }
-        for (int i = 0; i < kFillCount; ++i) {
-            if (!atlas.decode(atlas.fillData(i), atlas.fillSize(i), fillBase,
-                              fillKeyframes + i * kCropPixels, kCropPixels)) {
-                return;
+        // The keyframes are deltas on the upright crop: decode, then turn.
+        uint16_t *upright = nullptr;
+        if (kRotation != 0) {
+            upright = static_cast<uint16_t *>(heap_caps_malloc(
+                kCropPixels * 2, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+            if (!upright) return;
+        }
+        bool decoded = true;
+        for (int i = 0; i < kFillCount && decoded; ++i) {
+            uint16_t *keyframe = fillKeyframes + i * kCropPixels;
+            decoded = atlas.decode(atlas.fillData(i), atlas.fillSize(i), fillBase,
+                                   kRotation == 0 ? keyframe : upright, kCropPixels);
+            if (decoded && kRotation != 0) {
+                turnRect(upright, keyframe, kFillX, kFillY, kFillW, kFillH);
             }
         }
+        heap_caps_free(upright);
+        if (!decoded) return;
         if (!decodeFlash()) return;
         if (!buildRingPixels()) return;
         buildLevelMap();
@@ -552,7 +609,9 @@ public:
                 else drawRingRange<false>(buffer, begin, end, profileLength, origin);
             }
             if (flashActive) addFlashRows(buffer, window, y0, rows, flashAmount);
-            panel.push(window.x, y0, window.width, rows, buffer);
+            // Panel rows; the launcher takes the scene rectangle they show.
+            const TurnRect shown = sceneRect(window.x, y0, window.width, rows);
+            panel.push(shown.x, shown.y, shown.w, shown.h, buffer);
         }
         panel.finish();
         flashWasActive = flashActive;
@@ -577,9 +636,13 @@ private:
 
     void decodeBase(uint16_t *fillBase) {
         for (int i = 0; i < kPixels; ++i) {
-            rgb565(read16(atlas.base() + i * 2), baseFb + i * 3);
-            std::memcpy(sceneFb + i * 3, baseFb + i * 3, 3);
+            rgb565(read16(atlas.base() + i * 2), uprightFb + i * 3);
         }
+        if (kRotation != 0) {
+            turnRect(reinterpret_cast<const Rgb888 *>(uprightFb),
+                     reinterpret_cast<Rgb888 *>(baseFb), 0, 0, kSide, kSide);
+        }
+        std::memcpy(sceneFb, baseFb, kPixels * 3);
         for (int y = 0; y < kFillH; ++y) {
             for (int x = 0; x < kFillW; ++x) {
                 const int source = ((kFillY + y) * kSide + kFillX + x) * 2;
@@ -597,8 +660,6 @@ private:
         for (int y = 0; y < kSide; ++y) {
             const float dy = y - kCenter;
             const float neutralMix = 0.92f - 0.75f * smoothstep((dy + 18.0f) / 108.0f);
-            int first = kSide;
-            int end = 0;
             for (int x = 0; x < kSide; ++x) {
                 const float dx = x - kCenter;
                 const float radius = std::sqrt(dx * dx + dy * dy);
@@ -615,7 +676,22 @@ private:
                 }
                 pixel = static_cast<uint16_t>((rgb[0] >> 3) << 11
                                               | (rgb[1] >> 2) << 5 | (rgb[2] >> 3));
-                if (pixel != 0) {
+            }
+        }
+        if (kRotation != 0) {
+            uint16_t *upright = static_cast<uint16_t *>(
+                heap_caps_malloc(kPixels * 2, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+            if (!upright) return false;
+            std::memcpy(upright, flashBuf, kPixels * 2);
+            turnRect(upright, flashBuf, 0, 0, kSide, kSide);
+            heap_caps_free(upright);
+        }
+        // The lit span of each panel row.
+        for (int y = 0; y < kSide; ++y) {
+            int first = kSide;
+            int end = 0;
+            for (int x = 0; x < kSide; ++x) {
+                if (flashBuf[y * kSide + x] != 0) {
                     first = std::min(first, x);
                     end = x + 1;
                 }
@@ -639,13 +715,14 @@ private:
             const int y0 = strip * kStripRows;
             const int y1 = std::min(y0 + kStripRows, kSide);
             for (int y = y0; y < y1; ++y) {
-                const int local = y - kFillY;
-                if (local >= 0 && local < kFillH && maskX0[local] < maskX1[local]) {
-                    span.include(kFillX + maskX0[local], kFillX + maskX1[local]);
+                const int local = y - kCropY;
+                if (local >= 0 && local < kCropH && maskX0[local] < maskX1[local]) {
+                    span.include(kCropX + maskX0[local], kCropX + maskX1[local]);
                 }
-                const float dy = y - kCenter;
                 for (int x = 0; x < kSide; ++x) {
-                    const float dx = x - kCenter;
+                    const TurnPoint scene = scenePoint(x, y);
+                    const float dx = scene.x - kCenter;
+                    const float dy = scene.y - kCenter;
                     if (inRing(dx * dx + dy * dy)) {
                         span.include(x, x + 1);
                         ++count;
@@ -671,9 +748,11 @@ private:
             const int y0 = strip * kStripRows;
             const int y1 = std::min(y0 + kStripRows, kSide);
             for (int y = y0; y < y1; ++y) {
-                const float dy = y - kCenter;
                 for (int x = window.x; x < window.x + window.width; ++x) {
-                    const float dx = x - kCenter;
+                    // Angle and radius are the scene's.
+                    const TurnPoint scene = scenePoint(x, y);
+                    const float dx = scene.x - kCenter;
+                    const float dy = scene.y - kCenter;
                     const float squared = dx * dx + dy * dy;
                     if (!inRing(squared)) continue;
                     const float radius = std::sqrt(squared);
@@ -718,17 +797,17 @@ private:
     }
 
     SIRI6_HOT void applyFillRows(int y0, int y1) {
-        const int local0 = std::max(0, y0 - kFillY);
-        const int local1 = std::min(kFillH, y1 - kFillY);
+        const int local0 = std::max(0, y0 - kCropY);
+        const int local1 = std::min(kCropH, y1 - kCropY);
         if (local0 >= local1) return;
         for (int y = local0; y < local1; ++y) {
             for (int x = maskX0[y]; x < maskX1[y]; ++x) {
-                const int i = y * kFillW + x;
+                const int i = y * kCropW + x;
                 const int alpha = maskCopy[i];
                 if (alpha == 0) continue;
                 uint8_t fill[3];
                 rgb565(fillBuf[i], fill);
-                const int target = ((kFillY + y) * kSide + kFillX + x) * 3;
+                const int target = ((kCropY + y) * kSide + kCropX + x) * 3;
                 if (alpha == 255) {
                     std::memcpy(sceneFb + target, fill, 3);
                 } else {
@@ -810,14 +889,15 @@ private:
 
     Atlas atlas;
     bool initialized = false;
-    uint8_t *baseFb = nullptr;
-    uint8_t *sceneFb = nullptr;
+    uint8_t *uprightFb = nullptr;  // the launcher's background
+    uint8_t *baseFb = nullptr;     // panel orientation
+    uint8_t *sceneFb = nullptr;    // panel orientation
     uint8_t *strips[2]{};
     uint16_t *fillKeyframes = nullptr;
     uint16_t *fillBuf = nullptr;
     uint8_t *maskCopy = nullptr;
-    uint16_t maskX0[kFillH]{};
-    uint16_t maskX1[kFillH]{};
+    uint16_t maskX0[kCropH]{};
+    uint16_t maskX1[kCropH]{};
     uint16_t *flashBuf = nullptr;
     uint16_t flashX0[kSide]{};
     uint16_t flashX1[kSide]{};

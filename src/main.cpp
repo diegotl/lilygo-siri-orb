@@ -56,6 +56,41 @@ int scene_band_top = 0;
 int scene_band_height = 0;
 bool streaming = false;  // the scene sends its own strips (Scene::streams)
 
+// Rotation (siri_scene.h): scenes hand over their rectangles already
+// turned, so they go to the panel as they are. Only the upright background
+// is turned here, once at startup.
+constexpr int kRotation = siri::kRotation;
+
+// Byte offset in an upright frame of the pixel shown at panel (x, y).
+size_t sceneOffset(int x, int y) {
+    const siri::TurnPoint p = siri::scenePoint(x, y);
+    return (static_cast<size_t>(p.y) * W + p.x) * kBpp;
+}
+
+// Sends a scene rectangle whose pixels are turned (see siri_scene.h). With
+// async, the pixels must stay untouched until the next send or
+// co5300::finishPush().
+void panelPush(int16_t x, int16_t y, int16_t w, int16_t h, const void *pixels,
+               bool async) {
+    const siri::TurnRect r = siri::panelRect(x, y, w, h);
+    if (async) {
+        co5300::pushAsync(r.x, r.y, r.w, r.h, pixels);
+    } else {
+        co5300::push(r.x, r.y, r.w, r.h, pixels);
+    }
+}
+
+// Copies a turned scene rectangle into the upright frame.
+void copyTurned(uint8_t *frame, int x, int y, int w, int h, const uint8_t *pixels) {
+    const siri::TurnLayout layout = siri::turnLayout(w, h);
+    for (int r = 0; r < h; ++r) {
+        for (int c = 0; c < w; ++c) {
+            memcpy(frame + (static_cast<size_t>(y + r) * W + x + c) * kBpp,
+                   pixels + layout.at(c, r), kBpp);
+        }
+    }
+}
+
 siri::Scene &activeScene() { return siri::SIRI_SCENE(); }
 
 // Streaming scenes send their strips here; while a frame dump is being
@@ -69,17 +104,13 @@ public:
 #if SIRI_VERSION == 6
         const uint32_t start = micros();
 #endif
-        co5300::pushAsync(x, y, w, h, pixels);
+        panelPush(x, y, w, h, pixels, true);
 #if SIRI_VERSION == 6
         heartbeat_push_us += micros() - start;
 #endif
         if (capture) {
-            uint8_t *frame = reinterpret_cast<uint8_t *>(dump_frame_buffer);
-            for (int row = 0; row < h; ++row) {
-                memcpy(frame + (static_cast<size_t>(y + row) * W + x) * kBpp,
-                       pixels + static_cast<size_t>(row) * w * kBpp,
-                       static_cast<size_t>(w) * kBpp);
-            }
+            copyTurned(reinterpret_cast<uint8_t *>(dump_frame_buffer), x, y, w,
+                       h, pixels);
         }
     }
 
@@ -96,40 +127,32 @@ public:
 
 LauncherPanel panel;
 
-// Pushes full-width rows of the scene (background or band).
+// Pushes full-width rows of the scene (the band).
 void pushSceneBuffer(int16_t y, uint16_t *buffer, int16_t height) {
-    co5300::push(0, y, W, height, buffer);
+    panelPush(0, y, W, height, buffer, false);
 }
 
 void pushPatches(siri::Scene &scene) {
     const siri::Patch *list = nullptr;
     const int count = scene.patches(list);
     for (int i = 0; i < count; ++i) {
-        co5300::push(list[i].x, list[i].y, list[i].w, list[i].h,
-                     list[i].pixels);
+        panelPush(list[i].x, list[i].y, list[i].w, list[i].h, list[i].pixels,
+                  false);
     }
 }
 
 // Assembles the frame on screen from the background, band and patches.
 void assembleDumpFrame() {
-    constexpr size_t bpp = kBpp;
     uint8_t *frame = reinterpret_cast<uint8_t *>(dump_frame_buffer);
     memcpy(frame, background_buffer, kBufferBytes);
-    memcpy(frame + static_cast<size_t>(scene_band_top) * W * bpp, band_buffer,
-           static_cast<size_t>(scene_band_height) * W * bpp);
+    copyTurned(frame, 0, scene_band_top, W, scene_band_height,
+               reinterpret_cast<const uint8_t *>(band_buffer));
 
     const siri::Patch *list = nullptr;
     const int count = activeScene().patches(list);
     for (int i = 0; i < count; ++i) {
-        const uint8_t *pixels =
-            reinterpret_cast<const uint8_t *>(list[i].pixels);
-        for (int row = 0; row < list[i].h; ++row) {
-            memcpy(frame
-                       + (static_cast<size_t>(list[i].y + row) * W + list[i].x)
-                             * bpp,
-                   pixels + static_cast<size_t>(row) * list[i].w * bpp,
-                   static_cast<size_t>(list[i].w) * bpp);
-        }
+        copyTurned(frame, list[i].x, list[i].y, list[i].w, list[i].h,
+                   reinterpret_cast<const uint8_t *>(list[i].pixels));
     }
 }
 
@@ -140,9 +163,10 @@ void writeDumpFrame() {
     constexpr int out_h = H / 2;
 
     Serial.printf("P6\n%d %d\n255\n", out_w, out_h);
+    // As the panel shows it, rotation included.
     for (int y = 0; y < H; y += 2) {
         for (int x = 0; x < W; x += 2) {
-            Serial.write(frame + (static_cast<size_t>(y) * W + x) * bpp, bpp);
+            Serial.write(frame + sceneOffset(x, y), bpp);
         }
     }
 }
@@ -224,7 +248,21 @@ void setup() {
     start_ms = millis();
     last_heartbeat_ms = start_ms;
 
-    pushSceneBuffer(0, background_buffer, H);
+    if (kRotation == 0) {
+        co5300::push(0, 0, W, H, background_buffer);
+    } else {
+        // Turned into the dump frame, which is free until the first dump.
+        const uint8_t *upright =
+            reinterpret_cast<const uint8_t *>(background_buffer);
+        uint8_t *turned = reinterpret_cast<uint8_t *>(dump_frame_buffer);
+        for (int y = 0; y < H; ++y) {
+            for (int x = 0; x < W; ++x) {
+                memcpy(turned + (static_cast<size_t>(y) * W + x) * kBpp,
+                       upright + sceneOffset(x, y), kBpp);
+            }
+        }
+        co5300::push(0, 0, W, H, turned);
+    }
     if (streaming) {
         scene.renderStreamed(0.0f, 0, panel);
         panel.finish();
@@ -233,9 +271,9 @@ void setup() {
         pushPatches(scene);
     }
 
-    Serial.printf("Display: %u x %u, %s, seed=%lu, rgb888, band=",
+    Serial.printf("Display: %u x %u, %s, rotation=%d, seed=%lu, rgb888, band=",
                   static_cast<unsigned>(W), static_cast<unsigned>(H),
-                  SIRI_LABEL, static_cast<unsigned long>(seed));
+                  SIRI_LABEL, kRotation, static_cast<unsigned long>(seed));
     if (streaming) {
         Serial.println("streamed");
     } else {

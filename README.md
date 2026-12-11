@@ -14,6 +14,10 @@ pixel by pixel in 24-bit colour, straight to the panel, without LVGL or a
 graphics library. It needs no network connection, prerecorded video or
 companion app.
 
+This project was inspired by
+[the original Siri animation on the LilyGO](https://x.com/_inside/status/2120636466006983155)
+by [Guilherme Rambo](https://github.com/insidegui).
+
 ## On the device
 
 <p align="center">
@@ -170,6 +174,11 @@ Flash it with `pio run -e siri-6 -t upload`.
 Each animation's durations and look are constants at the top of its source
 file. See [CUSTOMIZING.md](CUSTOMIZING.md) for what each one does.
 
+To turn the picture, for example to suit a stand, set `SIRI_ROTATION` in
+`platformio.ini` to `90`, `180` or `270` degrees clockwise. It applies to
+all three animations and does not lower the frame rate. See
+[Rotation](CUSTOMIZING.md#rotation).
+
 ## Preview on your computer
 
 `tools/host-preview/` compiles the real launcher and renderer for your
@@ -184,7 +193,8 @@ SIRI_VERSION=6 ./tools/host-preview/build.sh    # Siri 6, two cycles
 ```
 
 It needs a C++17 compiler (set `CXX` to choose one). The seed is fixed so
-runs repeat; set `SIRI_SEED` to try another. For Siri 6, the preview shows
+runs repeat; set `SIRI_SEED` to try another. Set `SIRI_ROTATION` (`90`,
+`180` or `270`) to preview a turned picture. For Siri 6, the preview shows
 two consecutive cycles, and `SIRI6_CONTENT_CROSSFADE_SECONDS=0.25f` enables
 optional level smoothing.
 
@@ -203,7 +213,7 @@ python3 tools/host-preview/make_previews.py 6      # Siri 6
 ## Frame dump
 
 Send `d` over the serial port to receive the current frame as a
-half-resolution PPM image (`P6`, 233 × 233).
+half-resolution PPM image (`P6`, 233 × 233), turned as on the panel.
 
 ## How it works
 
@@ -224,6 +234,10 @@ tools/host-preview/
 
 - The panel runs in 24-bit colour. In 16-bit colour, the dark greys of the
   glass showed visible dither dots on the AMOLED.
+- With a rotation set, each renderer writes its pixels straight to their
+  turned place in the buffers it sends (Siri 6 lays out its images turned at
+  startup), so the panel gets them as they are. The controller cannot swap
+  rows and columns itself.
 - Siri 27 and Siri 26 render on both CPU cores: a worker task on the second
   core draws part of each frame while the main loop draws the rest.
 

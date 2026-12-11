@@ -156,6 +156,50 @@ constexpr int kBpp = 3;
 uint8_t *background_buffer = nullptr;
 uint8_t *band_buffer = nullptr;
 
+constexpr int kRotation = siri::kRotation;
+
+// The band and patches go to the panel turned by SIRI_ROTATION
+// (siri_scene.h): pixels are written straight to their turned place, so the
+// only change from the upright picture is the step between writes. The
+// background stays upright. At rotation 0 every step below is the plain
+// kBpp / W * kBpp, as compile-time constants.
+constexpr siri::TurnLayout kBandLayout = siri::turnLayout(W, kBandHeight);
+constexpr ptrdiff_t kBandPx = kBandLayout.pixel;  // to the next x
+constexpr ptrdiff_t kBandRow = kBandLayout.row;   // to the next band row
+// Pixel x of band row y is at bandRow(y) + x * kBandPx.
+inline uint8_t *bandRow(int y) {
+    return band_buffer + kBandLayout.origin + y * kBandRow;
+}
+
+// A row of a turned w x h rectangle whose left column is x0: pixel x of
+// the row (screen column) is at base + x * step.
+struct TurnedRow {
+    uint8_t *base;
+    ptrdiff_t step;
+};
+inline TurnedRow turnedRow(uint8_t *buffer, int x0, int w, int h, int r) {
+    const siri::TurnLayout l = siri::turnLayout(w, h);
+    const ptrdiff_t step = kRotation == 0 ? kBpp : l.pixel;
+    return TurnedRow{buffer + l.origin + r * l.row - x0 * step, step};
+}
+
+// Fills a turned w x h rectangle at (x, y) with the background under it.
+void copyBackgroundTurned(uint8_t *buffer, int x, int y, int w, int h) {
+    for (int r = 0; r < h; ++r) {
+        const uint8_t *bg = background_buffer
+                            + (static_cast<size_t>(y + r) * W + x) * kBpp;
+        if (kRotation == 0) {
+            memcpy(buffer + static_cast<size_t>(r) * w * kBpp, bg,
+                   static_cast<size_t>(w) * kBpp);
+            continue;
+        }
+        const TurnedRow row = turnedRow(buffer, 0, w, h, r);
+        for (int c = 0; c < w; ++c) {
+            memcpy(row.base + c * row.step, bg + c * kBpp, kBpp);
+        }
+    }
+}
+
 uint32_t random_seed = 0;
 uint32_t total_frames = 0;
 
@@ -703,11 +747,8 @@ void buildPatches() {
             }
             uint8_t *pixels = patch_pool + used * kBpp;
             uint8_t *weights = patch_weight + used;
+            copyBackgroundTurned(pixels, xs[i], y, ws[i], h);
             for (int row = 0; row < h; ++row) {
-                memcpy(pixels + static_cast<size_t>(row) * ws[i] * kBpp,
-                       background_buffer
-                           + (static_cast<size_t>(y + row) * W + xs[i]) * kBpp,
-                       static_cast<size_t>(ws[i]) * kBpp);
                 for (int col = 0; col < ws[i]; ++col) {
                     weights[static_cast<size_t>(row) * ws[i] + col] =
                         toWeight8(glowWeight(xs[i] + col, y + row));
@@ -751,10 +792,11 @@ void renderPatches(int p_begin, int p_end) {
             }
             const uint8_t *bg =
                 background_buffer + static_cast<size_t>(y) * W * kBpp;
-            // Indexed by screen x (times kBpp), like bg.
-            uint8_t *out =
-                pixels
-                + (static_cast<ptrdiff_t>(row) * patch.w - patch.x) * kBpp;
+            // Indexed by screen x (times step; kBpp upright), like bg.
+            const TurnedRow turned =
+                turnedRow(pixels, patch.x, patch.w, patch.h, row);
+            uint8_t *out = turned.base;
+            const ptrdiff_t step = turned.step;
             const uint8_t *weight =
                 weights + static_cast<size_t>(row) * patch.w - patch.x;
 
@@ -769,16 +811,16 @@ void renderPatches(int p_begin, int p_end) {
                 }
                 if (!glow_active) {
                     for (int x = a; x <= b; ++x) {
-                        copyPx(out + x * kBpp, bg + x * kBpp);
+                        copyPx(out + x * step, bg + x * kBpp);
                     }
                     continue;
                 }
                 for (int x = a; x <= b; ++x) {
                     const int w = weight[x];
                     if (w) {
-                        glowApply(out + x * kBpp, bg + x * kBpp, x, w);
+                        glowApply(out + x * step, bg + x * kBpp, x, w);
                     } else {
-                        copyPx(out + x * kBpp, bg + x * kBpp);
+                        copyPx(out + x * step, bg + x * kBpp);
                     }
                 }
             }
@@ -1040,15 +1082,14 @@ void drawRimReflection(int side, float flare_strength, float flare_extent) {
 
         const uint8_t *__restrict bg =
             background_buffer + static_cast<size_t>(screen_y) * W * kBpp;
-        uint8_t *__restrict out =
-            band_buffer + static_cast<size_t>(y) * W * kBpp;
+        uint8_t *__restrict out = bandRow(y);
 
         if (!touched) {
             // Put back the background the last frame covered.
             for (int x = x_first; x <= x_last; ++x) {
                 const int c = x - col_first;
                 if (y < lit_lo[c] || y > lit_hi[c]) {
-                    copyPx(out + x * kBpp, bg + x * kBpp);
+                    copyPx(out + x * kBandPx, bg + x * kBpp);
                 }
             }
             continue;
@@ -1066,7 +1107,7 @@ void drawRimReflection(int side, float flare_strength, float flare_extent) {
         for (int x = x_first; x <= x_last; ++x, offset += step) {
             const int c = x - col_first;
             const bool lit = y >= lit_lo[c] && y <= lit_hi[c];
-            uint8_t *px = out + x * kBpp;
+            uint8_t *px = out + x * kBandPx;
             const uint8_t *raw = lit ? px : bg + x * kBpp;
             const int weight = (vertical * rim_flare_radial[offset]) >> 8;
             const int g = glowing ? glow[offset] : 0;
@@ -1570,9 +1611,12 @@ void writeColumn(int x, const Accum &a, const Accum &b, int weight) {
     const uint32_t wb = static_cast<uint32_t>(weight);
     const uint8_t *bg =
         background_buffer + (static_cast<size_t>(kBandTop) * W + x) * kBpp;
-    uint8_t *out = band_buffer + static_cast<size_t>(x) * kBpp;
+    uint8_t *out = bandRow(0) + x * kBandPx;
     for (int row = write_first; row <= write_last; ++row) {
         const size_t index = static_cast<size_t>(row) * W * kBpp;
+        // Upright, the band row stride equals the background's.
+        const ptrdiff_t out_index =
+            kRotation == 0 ? static_cast<ptrdiff_t>(index) : row * kBandRow;
         uint32_t light = a.packed[row];
         if (weight != 0) {
             light = ((light * wa + b.packed[row] * wb) >> kComputeShift)
@@ -1580,10 +1624,10 @@ void writeColumn(int x, const Accum &a, const Accum &b, int weight) {
         }
         if (row < lit_first || row > lit_last || light == 0) {
             // Unlit: restore the exact (dithered) background.
-            copyPx(out + index, bg + index);
+            copyPx(out + out_index, bg + index);
             continue;
         }
-        addPx(out + index, bg + index, static_cast<int>(light >> 20),
+        addPx(out + out_index, bg + index, static_cast<int>(light >> 20),
               static_cast<int>((light >> 10) & 0x3FF),
               static_cast<int>(light & 0x3FF));
     }
@@ -1745,6 +1789,9 @@ struct DotsRect {
 DotsRect dots_lit_last = {0, 0, 0, 0};
 DotsRect dots_dirty = {0, 0, 0, 0};
 int dots_bottom_first = 0;  // first row held in dots_bottom
+// Heights of this frame's top and bottom dots patches (their turned layout).
+int dots_top_rows = 0;
+int dots_bottom_rows = 0;
 
 void buildDotLuts() {
     for (int i = 0; i < kDotKernelSize; ++i) {
@@ -1924,6 +1971,8 @@ void beginDotsFrame(bool lit) {
     }
     const int16_t width = static_cast<int16_t>(dirty.x1 - dirty.x0);
     const int top_end = dirty.y1 < kBandTop ? dirty.y1 : kBandTop;
+    dots_top_rows = top_end - dirty.y0;
+    dots_bottom_rows = dirty.y1 - dots_bottom_first;
     if (top_end > dirty.y0) {
         dots_patch_list[dots_patch_count++] = siri::Patch{
             static_cast<int16_t>(dirty.x0), static_cast<int16_t>(dirty.y0),
@@ -1939,19 +1988,18 @@ void beginDotsFrame(bool lit) {
     }
 }
 
-// Where row y of the dirty rectangle is drawn (its first pixel).
-inline uint8_t *dotsRow(int y) {
-    const size_t stride = static_cast<size_t>(dots_dirty.x1 - dots_dirty.x0);
+// Where row y of the dirty rectangle is drawn: its first pixel, and the
+// step to the next (kBpp upright).
+inline TurnedRow dotsRow(int y) {
+    const int width = dots_dirty.x1 - dots_dirty.x0;
     if (y < kBandTop) {
-        return dots_top
-               + static_cast<size_t>(y - dots_dirty.y0) * stride * kBpp;
+        return turnedRow(dots_top, 0, width, dots_top_rows, y - dots_dirty.y0);
     }
     if (y >= kBandBottom) {
-        return dots_bottom
-               + static_cast<size_t>(y - dots_bottom_first) * stride * kBpp;
+        return turnedRow(dots_bottom, 0, width, dots_bottom_rows,
+                         y - dots_bottom_first);
     }
-    return band_buffer
-           + (static_cast<size_t>(y - kBandTop) * W + dots_dirty.x0) * kBpp;
+    return TurnedRow{bandRow(y - kBandTop) + dots_dirty.x0 * kBandPx, kBandPx};
 }
 
 inline const uint8_t *dotsBackgroundRow(int y) {
@@ -2029,8 +2077,10 @@ __attribute__((noinline)) void renderDotRows(int side, int y_begin, int y_end) {
         }
 
         const uint8_t *bg = dotsBackgroundRow(y);
-        uint8_t *out = dotsRow(y);
-        for (int x = 0; x < width; ++x, bg += kBpp, out += kBpp) {
+        const TurnedRow row = dotsRow(y);
+        uint8_t *out = row.base;
+        const ptrdiff_t step = kRotation == 0 ? kBpp : row.step;
+        for (int x = 0; x < width; ++x, bg += kBpp, out += step) {
             int index = static_cast<int>(field[x] * kDotToneScale);
             index = index >= kDotToneSize ? kDotToneSize - 1 : index;
             // Core, then the halo over what the core leaves.
@@ -2252,9 +2302,7 @@ void buildScene(uint8_t *background, uint8_t *band, uint32_t seed) {
     buildDots();
     patch_glow_active = false;
     memset(rim_row_touched, 0, sizeof(rim_row_touched));
-    memcpy(band_buffer,
-           background_buffer + static_cast<size_t>(kBandTop) * W * kBpp,
-           static_cast<size_t>(kBandHeight) * W * kBpp);
+    copyBackgroundTurned(band_buffer, 0, kBandTop, W, kBandHeight);
 }
 
 void renderScene(float time, uint32_t frame_count) {

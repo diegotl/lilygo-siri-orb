@@ -4,6 +4,21 @@ Each animation's timing and look are set by constants near the top of its
 source file. Change them and flash the animation again with
 `pio run -e <animation> -t upload`.
 
+## Rotation
+
+All three animations can be turned on the panel, for example to fit a
+stand. Set `SIRI_ROTATION` in [`platformio.ini`](platformio.ini) to `0`,
+`90`, `180` or `270`, the clockwise turn in degrees, and flash again:
+
+```ini
+    -D SIRI_ROTATION=270
+```
+
+`0` is the animations' own orientation and `270` turns them 90° counter
+clockwise. Rotation does not lower the frame rate. Each animation draws its
+pixels straight into the turned position, so nothing is copied or turned
+after rendering.
+
 ## Siri 27
 
 Constants in [`src/siri_27.cpp`](src/siri_27.cpp):
